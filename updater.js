@@ -20,19 +20,22 @@ function setupUpdater(win){
   if(checking||deadline||restarting)return;checking=true;ready=false;
   try{
    if(interactive)send('Installed Alpha '+version+' · Checking GitHub…');
-   const response=await fetch('https://raw.githubusercontent.com/GrantConnor/Slayer/main/package.json',{signal:AbortSignal.timeout(15000),cache:'no-store'});
-   if(!response.ok)throw Error('GitHub returned '+response.status);
-   const latest=(await response.json()).version;
-   if(!/^\d+\.\d+\.\d+$/.test(latest))throw Error('Invalid remote version');
-   label='Installed Alpha '+version+' · Latest Alpha '+latest;
+   label='Installed Alpha '+version;
    if(app.isPackaged||!fs.existsSync(launcher)){send(label+' · Switch to the public GitHub launcher for updates.');return;}
    if(!expected.test(await git(['remote','get-url','origin']))||await git(['branch','--show-current'])!=='main'){send(label+' · Launch from a clean GrantConnor/Slayer checkout on main.');return;}
    if(await git(['status','--porcelain','--untracked-files=no'])){send(label+' · Local changes prevent automatic updates.');return;}
    const head=await git(['rev-parse','HEAD']);
-   const remote=(await git(['ls-remote','origin','refs/heads/main'])).split(/\s+/)[0];
+   await git(['fetch','--no-tags','origin','refs/heads/main']);
+   const remote=await git(['rev-parse','FETCH_HEAD']);
    if(!/^[a-f0-9]{40}$/i.test(remote))throw Error('No remote revision');
-   const v=version.split('.').map(Number),l=latest.split('.').map(Number);const first=l.findIndex((n,i)=>n!==v[i]);ready=head!==remote&&first!==-1&&l[first]>v[first]&&process.platform==='win32';
-   send(label+(ready?' · New version available.':' · No newer version available.'),ready);if(ready)schedule();
+   if(head===remote){send(label+' · Up to date.');return;}
+   try{await git(['merge-base','--is-ancestor',head,remote]);}catch(e){send(label+' · Local branch cannot fast-forward; automatic update skipped.');return;}
+   const latest=JSON.parse(await git(['show',remote+':package.json'])).version;
+   if(!/^\d+\.\d+\.\d+$/.test(latest))throw Error('Invalid remote version');
+   label+=' · Latest Alpha '+latest;
+   ready=process.platform==='win32';
+   send(label+' · New revision available.',ready);
+   if(ready)schedule();
   }catch(e){send('Installed Alpha '+version+' · Unable to verify GitHub updates. Reopen using Play-Slayer.cmd.');console.error('Update check:',e.message);}
   finally{checking=false;}
  }
