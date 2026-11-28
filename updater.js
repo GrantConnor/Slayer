@@ -1,6 +1,6 @@
 const {app}=require('electron');
 const fs=require('node:fs'),path=require('node:path');
-const {execFile,spawn}=require('node:child_process');
+const {execFile}=require('node:child_process');
 const {promisify}=require('node:util');
 const run=promisify(execFile);
 const version=require('./package.json').version;
@@ -21,7 +21,7 @@ function setupUpdater(win){
   try{
    if(interactive)send('Installed Alpha '+version+' · Checking GitHub…');
    label='Installed Alpha '+version;
-   if(app.isPackaged||!fs.existsSync(launcher)){send(label+' · Switch to the public GitHub launcher for updates.');return;}
+   if(app.isPackaged||!fs.existsSync(launcher)||process.env.SLAYER_LAUNCHER_SUPERVISED!=='1'){send(label+' · Switch to the public GitHub launcher for updates.');return;}
    if(!expected.test(await git(['remote','get-url','origin']))||await git(['branch','--show-current'])!=='main'){send(label+' · Launch from a clean GrantConnor/Slayer checkout on main.');return;}
    if(await git(['status','--porcelain','--untracked-files=no'])){send(label+' · Local changes prevent automatic updates.');return;}
    const head=await git(['rev-parse','HEAD']);
@@ -39,16 +39,11 @@ function setupUpdater(win){
   }catch(e){send('Installed Alpha '+version+' · Unable to verify GitHub updates. Reopen using Play-Slayer.cmd.');console.error('Update check:',e.message);}
   finally{checking=false;}
  }
- function restart(){if(!ready||restarting||app.isPackaged||process.platform!=='win32')return;stopCountdown();restarting=true;send('Saving and restarting for update…');win.close();}
+ function restart(){if(!ready||restarting||app.isPackaged||process.platform!=='win32'||process.env.SLAYER_LAUNCHER_SUPERVISED!=='1')return;stopCountdown();restarting=true;send('Saving and restarting for update…');win.close();}
  function installOnClose(){
-  if(!restarting)return false;
+  if(!restarting||process.env.SLAYER_LAUNCHER_SUPERVISED!=='1')return false;
   restarting=false;
-  try{
-   const ps="Start-Sleep -Seconds 2; & (Join-Path $env:SLAYER_UPDATE_ROOT 'Play-Slayer.cmd')";
-   const child=spawn('powershell.exe',['-NoProfile','-ExecutionPolicy','Bypass','-Command',ps],{cwd:root,detached:true,stdio:'ignore',windowsHide:true,env:{...process.env,SLAYER_UPDATE_ROOT:root}});
-   child.on('error',e=>console.error('Restart failed:',e));child.unref();
-  }catch(e){console.error('Restart failed:',e);}
-  return false;
+  return true;
  }
  return {check,start,restart,installOnClose,cancelRestart,isRestarting:()=>restarting};
 }

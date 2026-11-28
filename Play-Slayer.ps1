@@ -76,19 +76,21 @@ try {
         Set-Content -LiteralPath $marker -Value $fingerprint -Encoding UTF8
     }
     Write-Host "Launching Slayer Hub Alpha $($pkg.version)"
-    # Launch Electron as a separate Windows GUI process, without waiting for it.
+    # Keep the launcher alive to supervise a saved automatic restart.
     $electron = Join-Path $PSScriptRoot 'node_modules\electron\dist\electron.exe'
     # Keep the game's handles separate from the outer launcher's captured output.
     $logDir = Join-Path $env:LOCALAPPDATA 'Slayer Hub\Logs'
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
     $gameLog = Join-Path $logDir 'Game.log'
     $errorLog = Join-Path $logDir 'Game-error.log'
+    $env:SLAYER_LAUNCHER_SUPERVISED = '1'
     $game = Start-Process -FilePath $electron -ArgumentList '.' -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $gameLog -RedirectStandardError $errorLog -PassThru
     Write-Host "Game diagnostics: $logDir"
-    # Catch immediate startup failures; the game owns its own lifetime afterward.
-    if ($game.WaitForExit(1500) -and $game.ExitCode -ne 0) {
-        throw "Electron exited during startup (code $($game.ExitCode))."
-    }
+    # Electron returns 42 only after a successful save and requested update.
+    $game.WaitForExit()
+    $code = $game.ExitCode
+    if ($code -eq 42) { exit 42 }
+    if ($code -ne 0) { throw "Electron exited (code $code). See $errorLog" }
     exit 0
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
