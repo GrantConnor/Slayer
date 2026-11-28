@@ -1,6 +1,15 @@
 # Slayer Hub: authenticated, fast-forward-only source updater.
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
+$logDir = Join-Path $env:LOCALAPPDATA 'Slayer Hub\Logs'
+New-Item -ItemType Directory -Path $logDir -Force | Out-Null
+$launcherLog = Join-Path $logDir 'Launcher.log'
+function Log-Launcher([string]$message) { Add-Content -LiteralPath $launcherLog -Value "$(Get-Date -Format o) $message" -ErrorAction SilentlyContinue }
+$script:UpdateSucceeded = $false
+$mutex = New-Object System.Threading.Mutex($false, 'Local\SlayerHubGitLauncher')
+$ownsMutex = $false
+try { $ownsMutex = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $ownsMutex = $true }
+if (-not $ownsMutex) { Write-Warning 'Slayer Hub launcher is already running.'; $mutex.Dispose(); exit 0 }
 function Update-Source {
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         Write-Warning 'Git is not installed. Playing local files only.'
@@ -45,6 +54,8 @@ function Update-Source {
             return
         }
         $after = & git rev-parse HEAD
+        $script:UpdateSucceeded = $true
+        Log-Launcher "Git update: $before -> $after"
         if ($before -eq $after) { Write-Host 'No incoming update.' }
         else { Write-Host "Slayer Hub updated: $after" }
     } finally {
@@ -53,7 +64,15 @@ function Update-Source {
     }
 }
 try {
+    Log-Launcher "Launcher started; update restart=$env:SLAYER_RESTART_FROM_UPDATE"
+    $beforeUpdate = if (Get-Command git -ErrorAction SilentlyContinue) { & git rev-parse HEAD 2>$null }
     Update-Source
+    $afterUpdate = if (Get-Command git -ErrorAction SilentlyContinue) { & git rev-parse HEAD 2>$null }
+    $env:SLAYER_AUTO_UPDATE_BLOCKED = '0'
+    if ($env:SLAYER_RESTART_FROM_UPDATE -eq '1' -and (-not $script:UpdateSucceeded -or $beforeUpdate -eq $afterUpdate)) {
+        $env:SLAYER_AUTO_UPDATE_BLOCKED = '1'
+        Log-Launcher 'Automatic update did not advance local revision; preventing restart loop.'
+    }
     if (-not (Get-Command node -ErrorAction SilentlyContinue) -or
         -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         throw 'Install Node.js LTS before launching Slayer Hub.'
@@ -83,16 +102,35 @@ try {
     New-Item -ItemType Directory -Path $logDir -Force | Out-Null
     $gameLog = Join-Path $logDir 'Game.log'
     $errorLog = Join-Path $logDir 'Game-error.log'
-    $env:SLAYER_LAUNCHER_SUPERVISED = '1'
+    $env:SLAYER_LAUNCHER_SUPERVISED = '2'
+    $markerPath = Join-Path $logDir ('restart-' + [Guid]::NewGuid().ToString('N') + '.request')
+    $env:SLAYER_RESTART_MARKER = $markerPath
+    Log-Launcher "Launching Alpha $($pkg.version); restart marker=$markerPath"
     $game = Start-Process -FilePath $electron -ArgumentList '.' -WorkingDirectory $PSScriptRoot -RedirectStandardOutput $gameLog -RedirectStandardError $errorLog -PassThru
     Write-Host "Game diagnostics: $logDir"
     # Electron returns 42 only after a successful save and requested update.
     $game.WaitForExit()
     $code = $game.ExitCode
-    if ($code -eq 42) { exit 42 }
+    Log-Launcher "Electron exited: $code"
+    if (Test-Path -LiteralPath $markerPath -PathType Leaf) {
+        $requested = (Get-Content -LiteralPath $markerPath -Raw).Trim()
+        Remove-Item -LiteralPath $markerPath -Force
+        if ($requested -match '^[a-f0-9]{40}
+    exit 0
+} catch {
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    exit 1
+}
+) { Log-Launcher "Saved restart request accepted: $requested"; exit 42 }
+        throw 'Invalid restart request; refusing automatic restart.'
+    }
+    if ($code -eq 42) { throw 'Update exit code received without a saved restart request.' }
     if ($code -ne 0) { throw "Electron exited (code $code). See $errorLog" }
     exit 0
 } catch {
     Write-Host $_.Exception.Message -ForegroundColor Red
     exit 1
+} finally {
+    if ($ownsMutex) { $mutex.ReleaseMutex() }
+    $mutex.Dispose()
 }
