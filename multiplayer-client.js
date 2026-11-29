@@ -95,7 +95,7 @@ function validatorFor(role) {
     if (msg.t === 'arena-enter' && role==='host') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad arena');
     if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
     if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)?{ok:true,data:msg}:bad('bad world');
-    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.enemy)&&int(msg.damage,1,1000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
+    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
     if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
     if (role === 'host' && msg.t === 'hello') {
       const name = cleanName(msg.name), appearance = cleanAppearance(msg.appearance);
@@ -356,7 +356,8 @@ let arenaKey='',owner='',epoch='',seq=0,received=0,lastWorld=0,idCounter=0,ready
 let shadow=[],shadowVersion=-1;
 const validArena=k=>typeof k==='string'&&(k===''||(k.length<=100&&/^\d+\|/.test(k)&&
   Object.hasOwn(monsterConfig,k.slice(k.indexOf('|')+1))&&(huntRoster[Number(k.split('|')[0])]||[]).some(r=>r[0]===k.slice(k.indexOf('|')+1)&&r[2])));
-const validEnemy=e=>isObj(e)&&isId(e.mpId)&&typeof e.name==='string'&&Object.hasOwn(monsterConfig,e.name)&&
+const isNpcId=id=>typeof id==='string'&&/^npc:[0-9a-f-]{36}:\d+$/.test(id);
+const validEnemy=e=>isObj(e)&&isNpcId(e.mpId)&&typeof e.name==='string'&&Object.hasOwn(monsterConfig,e.name)&&
   num(e.x,0,WORLD_WIDTH)&&num(e.home,0,WORLD_WIDTH)&&num(e.hp,0,10000000)&&num(e.max,1,10000000)&&e.hp<=e.max&&int(e.anim,0,7)&&(e.face===1||e.face===-1)&&num(e.level,0,1000);
 const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)?currentBiome+'|'+huntTarget:'';
 const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
@@ -401,6 +402,8 @@ function hostArena(from,msg){
   const room=arenaRooms.get(msg.key);
   if(!room||!room.ids.has(from)||room.epoch!==msg.epoch)return;
   if(msg.t==='arena-hit'){
+    // Only NPC identities from this encounter may be damaged. Never relay a player ID.
+    if(!isNpcId(msg.enemy)||room.ids.has(msg.enemy)||!msg.enemy.startsWith('npc:'+room.epoch+':'))return;
     if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,from});
     return;
   }
@@ -410,14 +413,14 @@ function hostArena(from,msg){
     room.seq=msg.seq;room.world=msg;
     for(const p of room.ids)if(p!==from)deliver(p,msg);
   }else if(msg.t==='arena-kill'){
-    if(room.kills.has(msg.enemy.mpId))return;
+    if(!msg.enemy.mpId.startsWith('npc:'+room.epoch+':')||room.kills.has(msg.enemy.mpId))return;
     room.kills.add(msg.enemy.mpId);
     if(room.kills.size>256)room.kills.delete(room.kills.values().next().value);
     const eligible=msg.eligible.filter(p=>room.ids.has(p));
     for(const p of eligible)if(p!==from)deliver(p,{...msg,eligible});
   }
 }
-function identify(e){if(!e.mpId)e.mpId=epoch+':'+(++idCounter);return e.mpId;}
+function identify(e){if(!isNpcId(e.mpId))e.mpId='npc:'+epoch+':'+(++idCounter);return e.mpId;}
 function participate(e,id){const k=identify(e);if(!participants.has(k))participants.set(k,new Set());participants.get(k).add(id);}
 function receiveArena(msg){
   if(!session||msg.key!==arenaKey||msg.key!==currentArena())return;
@@ -438,13 +441,14 @@ function receiveArena(msg){
     received=msg.seq;
     const old=new Map(enemies.map(e=>[e.mpId,e])),fresh=[];
     for(const wire of msg.enemies){
+      if(!wire.mpId.startsWith('npc:'+epoch+':'))continue;
       const data=rebase(copy(wire),clock),e=old.get(data.mpId);
       if(e){for(const k of Object.keys(e))if(k!=='ach'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
       else fresh.push(data);
     }
     enemies=fresh;enemy=nearestEnemy();
   }else if(msg.t==='arena-hit'&&owns()){
-    const e=enemies.find(e=>e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
+    const e=enemies.find(e=>validEnemy(e)&&e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
     if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||Math.abs(sample.x-e.x)>450||Math.abs(sample.y)>100)return;
     const key=msg.from+'|'+msg.enemy,now=performance.now();
     if(now-(hitTimes.get(key)??-10000)<100)return;
@@ -517,6 +521,11 @@ updateEnemies=function(dt){
 combatAttack=function(){
   if(!session||!currentArena())return originalAttack();
   if(!ready||arenaKey!==currentArena())return false;
+  // Player avatars are render-only and must never enter the combat target array.
+  if(owns())for(const e of enemies)if(Object.hasOwn(monsterConfig,e.name))identify(e);
+  enemies=enemies.filter(e=>validEnemy(e)&&e.mpId.startsWith('npc:'+epoch+':'));
+  if(manualTarget&&!enemies.includes(manualTarget))manualTarget=null;
+  if(retaliationTarget&&!enemies.includes(retaliationTarget))retaliationTarget=null;
   const before=enemies.map(e=>({e,hp:e.hp,state:JSON.parse(JSON.stringify(e))}));
   if(owns()){
     localAttack=true;
@@ -530,7 +539,7 @@ combatAttack=function(){
       const damage=Math.max(0,b.hp-b.e.hp),ach=b.e.ach;
       for(const k of Object.keys(b.e))if(!Object.hasOwn(b.state,k))delete b.e[k];
       Object.assign(b.e,b.state);if(ach)b.e.ach=ach;
-      if(damage>0&&b.e.mpId)sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage))});
+      if(damage>0&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage))});
     }
     predicting=false;enemy=nearestEnemy();
   }
