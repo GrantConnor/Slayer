@@ -1,0 +1,17 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "netcode-signaling",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-11-29",
+  "upload_source_maps": true,
+  // Clients reach the Worker at its workers.dev URL. Per-version preview URLs are not used.
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+  "exports": { "Room": { "type": "durable-object", "storage": "sqlite" } },
+  // TURN relay host. Its static credential lives in the TURN_USERNAME / TURN_CREDENTIAL secrets.
+  // If any of the three is empty, rooms hand out STUN only and report turnAvailable: false.
+  "vars": { "TURN_HOST": "global.relay.metered.ca" },
+  "secrets": { "required": ["TURN_USERNAME", "TURN_CREDENTIAL"] },
+  "observability": { "enabled": true }
+}
