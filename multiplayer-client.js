@@ -512,7 +512,7 @@ function hostArena(from,msg){
     if(room.locked.has(from))return;
     // Only NPC identities from this encounter may be damaged. Never relay a player ID.
     if(!isNpcId(msg.enemy)||room.ids.has(msg.enemy)||!msg.enemy.startsWith('npc:'+room.epoch+':'))return;
-    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,from});
+    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,siphon:msg.siphon===true,from});
     return;
   }
   if(from!==room.owner)return;
@@ -552,14 +552,14 @@ function receiveArena(msg){
     owner=msg.owner;epoch=msg.epoch;ready=true;participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
     for(const c of msg.credit)participants.set(c.id,new Set(c.ids));
     if(owns()){
-      if(msg.enemies.length)enemies=msg.enemies.map(e=>rebase(copy(e),clock));
+      if(msg.enemies.length){const prior=new Map(enemies.map(e=>[e.mpId,e.ach]));enemies=msg.enemies.map(e=>{const next=rebase(copy(e),clock);if(prior.get(next.mpId))next.ach=prior.get(next.mpId);return next;});}
       idCounter=Math.max(0,...enemies.map(e=>Number(e.mpId.split(':').at(-1))||0));
       seq=Math.max(seq,received,Number(msg.seq)||0);enemy=nearestEnemy();
     }return;
   }
   if(msg.t==='arena-impact'||msg.t==='arena-special-end'){
     if(!ready||msg.epoch!==epoch||owns()||deathLocked||hp<=0||x<=safeX||!claimOnce(msg.id))return;
-    const e=rebase(copy(msg.enemy),clock);if(msg.t==='arena-impact')applyEnemyImpact(e,msg.smashing,msg.guthanSpecial);
+    const e=rebase(copy(msg.enemy),clock),local=enemies.find(v=>v.mpId===e.mpId);if(local?.boss)e.ach=achGear(local);if(msg.t==='arena-impact')applyEnemyImpact(e,msg.smashing,msg.guthanSpecial);
     else applySharedSpecialEnd(e);return;
   }
   if(msg.t==='arena-splats'){for(const h of msg.hits)splats.push({x:h.x,y:h.y,t:clock+h.delay,text:h.amount,color:h.color,tint:h.tint});return;}
@@ -592,8 +592,8 @@ function receiveArena(msg){
     const key=msg.from+'|'+msg.enemy,now=performance.now();
     if(now-(hitTimes.get(key)??-10000)<100)return;
     hitTimes.set(key,now);
-    if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage);return;}
-    if(isNex(e)&&e.nexSpecial)return;
+    if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage,clock,true);return;}
+    if(msg.siphon||isNex(e)&&e.nexSpecial)return;
     const amount=Math.min(e.hp,msg.damage);
     participate(e,msg.from);creditBossDamage(e,msg.from,amount);e.hp-=amount;interruptRegeneration();
     // The attacking client's hitsplats arrive through arena-splats.
@@ -688,13 +688,13 @@ updateEnemies=function(dt){
   if(currentBiome!==6||hp<=0){shadowUntil=iceUntil=smokeUntil=0;}
   if(clock<smokeUntil&&clock>=smokeTick&&hp>0){smokeTick+=2;const d=Math.min(hp,petIncomingDamage(Math.max(1,Math.round(maxHP()*.03))));achDamage();hp=loggedHP(hp-d,'Nex smoke damage over time',enemies.find(isNex)||null);splats.push({x,y:floor-155-y,t:clock,text:d,color:'#fff',tint:'purple'});if(!hp)trigger('Player Death');saveProgress();}
   if(hp<=0||x<=safeX)return;
-  for(const e of enemies){if(e.hp<=0||hp<=0)continue;sharedHazards(e);}
+  for(const e of enemies){if(e.hp<=0||hp<=0)continue;if(e.boss&&(e.hp<e.max||e.nexSpecial||e.hitAt||Math.abs(e.x-x)<=enemyAttackRange(e,18)))achGear(e);sharedHazards(e);}
   resolvePlayerCollision();enemy=nearestEnemy();
 
 };
-function sharedDamage(e,amount,source,tint){
+function sharedDamage(e,amount,source,tint,kind='normal'){
   const actual=Math.min(hp,Math.max(0,amount));if(!actual)return;
-  ccDamage(e);hp=loggedHP(hp-actual,source,e,{sharedSnapshot:received});
+  ccDamage(e,kind);hp=loggedHP(hp-actual,source,e,{sharedSnapshot:received});
   splats.push({x,y:floor-155-y,t:clock,text:actual,color:'#fff',tint});
   if(!hp)trigger('Player Death');saveProgress();
 }
@@ -704,7 +704,7 @@ function sharedHazards(e){
     const id=e.mpId+'|'+a.mpAttack;
     if(claimOnce(id+'|notice')){notice=a.siphon?'A Siphon should solve this!':NEX_QUOTES[a.phase];noticeUntil=a.ends;}
     if(a.phase===0&&e.anim===1&&clock>=a.chargeAt&&clock<a.ends&&Math.abs(x-e.x)<=55&&y<85&&claimOnce(e.mpId+'|charge|'+a.mpAttack))nexSpecialDamage(e,2.5);
-    if(a.phase===1){for(let tick=1;tick<=6&&hp>0;tick++)if(clock>=a.bleedStart+tick*.5&&claimOnce(id+'|bleed|'+tick))sharedDamage(e,isHardNex(e)?35:20,'Nex shadow bleed','red');}
+    if(a.phase===1){for(let tick=1;tick<=6&&hp>0;tick++)if(clock>=a.bleedStart+tick*.5&&claimOnce(id+'|bleed|'+tick))sharedDamage(e,isHardNex(e)?35:20,'Nex shadow bleed','red','bleed');}
     if(a.phase===3){const prison=personalIceKey(e);if(!localPrisons.has(prison)){localPrisons.set(prison,0);iceUntil=a.ends;y=vy=0;act='';stopHeldAttack();keys.clear();}if(personalIceCount(e)>=5)iceUntil=0;}
   }
   const eruption=e.eruption;
@@ -719,6 +719,7 @@ function applySharedSpecialEnd(e){
   if(a.phase===1&&(e.x-x)*dir>=0)nexSpecialDamage(e,4);
   if(a.phase===2&&!a.siphon&&Math.abs(x-a.anchor)<250)nexSpecialDamage(e,isHardNex(e)?6:2.3,false);
   if(a.phase===3){if(personalIceCount(e)<5)nexSpecialDamage(e,8);iceUntil=0;}
+  ccNexPhaseComplete(e,a);
 }
 const originalClickPrison=clickNexPrison;
 clickNexPrison=function(event){
@@ -747,10 +748,10 @@ combatAttack=function(){
   try{return originalAttack();}
   finally{
     for(const b of before){
-      const damage=Math.max(0,b.hp-b.e.hp),ach=b.e.ach;
+      const damage=Math.max(0,b.hp-b.e.hp),healed=Math.max(0,b.e.hp-b.hp),ach=b.e.ach;
       for(const k of Object.keys(b.e))if(!Object.hasOwn(b.state,k))delete b.e[k];
       Object.assign(b.e,b.state);if(ach)b.e.ach=ach;
-      if(damage>0&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage))});
+      if((damage>0||healed>0)&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage||healed)),siphon:healed>0});
     }
     shareSplats(splatStart,before.map(b=>b.e));
     predicting=false;enemy=nearestEnemy();
