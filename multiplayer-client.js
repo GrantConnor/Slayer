@@ -92,6 +92,7 @@ function validatorFor(role) {
       const { t, s, biome, x, y, dir, k, f } = msg;
       return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f } : { t, s, biome, x, y, dir, k, f } };
     }
+    if (msg.t === 'arena-destination' && role==='guest') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad destination');
     if (msg.t === 'arena-enter' && role==='host') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad arena');
     if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
     if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)?{ok:true,data:msg}:bad('bad world');
@@ -164,6 +165,8 @@ async function joinParty() {
 function start(s, name) {
   session = s;
   resetArena();
+  if(!s.isHost&&currentBiome!==0)returnGuestToHub();
+  if(!s.isHost&&!portalWindow.hidden)closePortal();
   members.clear();
   members.set(s.you, { name, isHost: s.isHost, appearance: localAppearance(), samples: [], lastSeq: -1 });
   sent = { key: '', at: 0, seq: 0 };
@@ -172,7 +175,7 @@ function start(s, name) {
   s.on('message', ({ from, msg }) => (s.isHost ? onHostMessage(from, /** @type {any} */ (msg)) : onGuestMessage(/** @type {any} */ (msg))));
   s.on('peer-joined', ({ peerId }) => {
     // A guest's hello can arrive before its channels count as joined; send the roster it missed.
-    if (members.has(peerId)) sendTo(peerId, 'reliable', rosterMessage());
+    if (members.has(peerId)) {sendTo(peerId, 'reliable', rosterMessage());if(s.isHost)sendTo(peerId,'reliable',{t:'arena-destination',key:hostDestination});}
   });
   s.on('peer-left', ({ peerId, reason }) => {
     const m = members.get(peerId);
@@ -216,6 +219,7 @@ function onHostMessage(from, msg) {
     const old = members.get(from);
     members.set(from, { name: msg.name, isHost: false, appearance: msg.appearance, samples: old?.samples ?? [], lastSeq: old?.lastSeq ?? -1 });
     broadcast('reliable', rosterMessage());
+    sendTo(from,'reliable',{t:'arena-destination',key:hostDestination});
     render();
     if (!old) setStatus(msg.name + ' joined.');
   } else if (msg.t === 'appearance') {
@@ -354,6 +358,7 @@ window.slayerParty = {
 const arenaMembers=new Map(), arenaRooms=new Map(), participants=new Map(), rewarded=new Set(), hitTimes=new Map();
 let arenaKey='',owner='',epoch='',seq=0,received=0,lastWorld=0,idCounter=0,ready=false,localAttack=false,rewarding=false,predicting=false;
 let shadow=[],shadowVersion=-1;
+let hostDestination='',joiningHostPortal=false;
 const validArena=k=>typeof k==='string'&&(k===''||(k.length<=100&&/^\d+\|/.test(k)&&
   Object.hasOwn(monsterConfig,k.slice(k.indexOf('|')+1))&&(huntRoster[Number(k.split('|')[0])]||[]).some(r=>r[0]===k.slice(k.indexOf('|')+1)&&r[2])));
 const isNpcId=id=>typeof id==='string'&&/^npc:[0-9a-f-]{36}:\d+$/.test(id);
@@ -372,7 +377,7 @@ function rebase(e,offset){
 }
 function resetArena(){
   arenaMembers.clear();arenaRooms.clear();participants.clear();rewarded.clear();hitTimes.clear();
-  arenaKey=owner=epoch='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;
+  arenaKey=owner=epoch=hostDestination='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;joiningHostPortal=false;
 }
 function deliver(id,msg){if(id===session.you)receiveArena(msg);else sendTo(id,'reliable',msg);}
 function setPeerArena(id,key){
@@ -398,7 +403,19 @@ function setPeerArena(id,key){
 }
 function sendArena(msg){if(!session)return;if(session.isHost)hostArena(session.you,msg);else sendTo(session.hostId,'reliable',msg);}
 function hostArena(from,msg){
-  if(msg.t==='arena-enter'){setPeerArena(from,msg.key);return;}
+  if(msg.t==='arena-enter'){
+    if(from===session.you){
+      if(hostDestination!==msg.key){
+        // Close the old encounter instead of promoting a guest to owner.
+        for(const id of [...arenaMembers.keys()])if(id!==session.you) setPeerArena(id,'');
+        hostDestination=msg.key;
+        setPeerArena(from,msg.key);
+        broadcast('reliable',{t:'arena-destination',key:hostDestination});
+      }else setPeerArena(from,msg.key);
+    }else if(!msg.key||msg.key===hostDestination&&arenaRooms.get(msg.key)?.owner===session.you){setPeerArena(from,msg.key);}
+    else {setPeerArena(from,'');sendTo(from,'reliable',{t:'arena-destination',key:hostDestination});}
+    return;
+  }
   const room=arenaRooms.get(msg.key);
   if(!room||!room.ids.has(from)||room.epoch!==msg.epoch)return;
   if(msg.t==='arena-hit'){
@@ -423,7 +440,14 @@ function hostArena(from,msg){
 function identify(e){if(!isNpcId(e.mpId))e.mpId='npc:'+epoch+':'+(++idCounter);return e.mpId;}
 function participate(e,id){const k=identify(e);if(!participants.has(k))participants.set(k,new Set());participants.get(k).add(id);}
 function receiveArena(msg){
-  if(!session||msg.key!==arenaKey||msg.key!==currentArena())return;
+  if(!session)return;
+  if(msg.t==='arena-destination'){
+    if(session.isHost)return;
+    hostDestination=msg.key;
+    if(currentBiome!==0&&currentArena()!==hostDestination)returnGuestToHub();
+    return;
+  }
+  if(msg.key!==arenaKey||msg.key!==currentArena())return;
   if(msg.t==='arena-owner'){
     if(epoch===msg.epoch)return;
     const wasReady=ready;
@@ -471,8 +495,41 @@ function receiveArena(msg){
   }
 }
 const originalSpawn=spawnEnemy,originalUpdate=updateEnemies,originalAttack=combatAttack,originalKill=finishEnemyKill,originalCollision=resolvePlayerCollision;
+const originalOpenPortal=openPortal,originalEnterPortal=enterPortalHunt,originalOpenHunt=openHunt;
+function portalNotice(message){notice=message;noticeUntil=clock+4;setStatus(message);}
+function returnGuestToHub(){
+  if(currentBiome===0)return;
+  // Preserve the normal death flow rather than cancelling a fatal hit.
+  if(hp<=0||act==='Player Death')return;
+  achRun=0;huntTarget=null;closeHunt();clearGroundLoot();hubRegenAt=null;
+  resetCombatInput();currentBiome=0;floor=435;x=HUB_PORTAL_X;y=vy=0;act='';
+  clearZamorakBuff();keys.clear();enemies=[];enemy=null;enemyBiome=0;splats=[];
+  manualTarget=retaliationTarget=null;closeLoot();closeDialogue();closePortal();saveProgress();
+}
+openPortal=function(){
+  if(!session||session.isHost)return originalOpenPortal();
+  keys.clear();
+  if(!hostDestination){portalNotice('Waiting for the party host to start an instance.');return;}
+  const split=hostDestination.indexOf('|'),biome=Number(hostDestination.slice(0,split)),name=hostDestination.slice(split+1);
+  if(!huntEligible(name,biome)){portalNotice('You do not meet the requirements for the host’s hunt.');return;}
+  if(!biomeArt[biome]?.complete||!biomeArt[biome]?.naturalWidth){portalNotice('Destination artwork is still loading. Try again.');return;}
+  selectedBiome=biome;joiningHostPortal=true;
+  try{originalEnterPortal(name);}finally{joiningHostPortal=false;}
+  if(currentArena()===hostDestination){arenaFrame(performance.now());portalNotice('Joined the host’s '+name+' instance.');}
+};
+enterPortalHunt=function(chosen){
+  if(session&&!session.isHost&&!joiningHostPortal){closePortal();portalNotice('Only the party host can choose a destination.');return;}
+  const result=originalEnterPortal(chosen);
+  if(session?.isHost)arenaFrame(performance.now());
+  return result;
+};
+openHunt=function(){
+  if(session&&!session.isHost){portalNotice('Only the party host can change the active hunt.');return;}
+  return originalOpenHunt();
+};
 function arenaFrame(now){
   const key=currentArena();
+  if(!session.isHost&&key&&key!==hostDestination){returnGuestToHub();return;}
   if(key!==arenaKey){
     arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;
     participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
