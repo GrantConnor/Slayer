@@ -78,7 +78,7 @@ function isState(m) {
   if (!isObj(m)) return false;
   const s = /** @type {Record<string, any>} */ (m);
   return int(s.s, 0, Number.MAX_SAFE_INTEGER) && int(s.biome, 0, 99) && num(s.x, 0, WORLD_WIDTH) && num(s.y, 0, 2000)
-    && num(s.health,0,10000000)&&num(s.maximum,1,10000000)&&s.health<=s.maximum&&typeof s.title==='string'&&s.title.length<=100&&typeof s.pet==='string'&&(s.pet===''||Object.hasOwn(monsterFrames,s.pet)&&(Object.hasOwn(bossMeta,s.pet)||s.pet==='Golden Imp'))&&num(s.petX,0,WORLD_WIDTH)
+    && num(s.health,0,10000000)&&num(s.maximum,1,10000000)&&s.health<=s.maximum&&typeof s.title==='string'&&s.title.length<=100&&['top','left','right','below'].includes(s.titlePosition)&&typeof s.pet==='string'&&(s.pet===''||Object.hasOwn(monsterFrames,s.pet)&&(Object.hasOwn(bossMeta,s.pet)||s.pet==='Golden Imp'))&&num(s.petX,0,WORLD_WIDTH)
     && (s.dir === 1 || s.dir === -1) && typeof s.k === 'string' && PLAYER_ANIMS.has(s.k) && int(s.f, 0, art[s.k].length - 1);
 }
 
@@ -90,8 +90,8 @@ function validatorFor(role) {
     if (channel === 'fast') {
       if (msg.t !== 'state' || !isState(msg)) return bad('bad state');
       if (role === 'guest' && !isId(msg.id)) return bad('state without id');
-      const { t, s, biome, x, y, dir, k, f, health, maximum,title,pet,petX } = msg;
-      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,title,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,title,pet,petX } };
+      const { t, s, biome, x, y, dir, k, f, health, maximum,title,titlePosition,pet,petX } = msg;
+      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,title,titlePosition,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,title,titlePosition,pet,petX } };
     }
     if(msg.t==='heal-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad healing splat');
     if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
@@ -294,15 +294,15 @@ function addSample(id, msg) {
   if (!m || msg.s <= m.lastSeq) return; // 'fast' is unordered: drop anything older than what we have
   m.lastSeq = msg.s;
   const now = performance.now();
-  m.samples.push({ at: now, s: msg.s, biome: msg.biome, x: msg.x, y: msg.y, dir: msg.dir, k: msg.k, f: msg.f,health:msg.health,maximum:msg.maximum,title:msg.title,pet:msg.pet,petX:msg.petX });
+  m.samples.push({ at: now, s: msg.s, biome: msg.biome, x: msg.x, y: msg.y, dir: msg.dir, k: msg.k, f: msg.f,health:msg.health,maximum:msg.maximum,title:msg.title,titlePosition:msg.titlePosition,pet:msg.pet,petX:msg.petX });
   while (m.samples.length > 2 && now - m.samples[0].at > SAMPLE_KEEP_MS) m.samples.shift();
 }
 
 /** @param {string} k @param {number} f @param {number} now */
 function sendState(k, f, now) {
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
-  const state = { t: 'state', s: 0, biome: currentBiome, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, dir: dir < 0 ? -1 : 1, k, f,health:Math.max(0,Math.min(hp,maxHP())),maximum:maxHP(),title:achState?.title||'',pet:activePet&&ownedPets.includes(activePet)?activePet:'',petX:Math.max(0,Math.min(WORLD_WIDTH,petX??x)) };
-  const key = `${state.biome}|${state.x}|${state.y}|${state.dir}|${k}|${f}|${state.health}|${state.maximum}|${state.title}|${state.pet}|${state.petX}`;
+  const state = { t: 'state', s: 0, biome: currentBiome, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, dir: dir < 0 ? -1 : 1, k, f,health:Math.max(0,Math.min(hp,maxHP())),maximum:maxHP(),title:achState?.title||'',titlePosition:titlePosition(achState?.titlePosition),pet:activePet&&ownedPets.includes(activePet)?activePet:'',petX:Math.max(0,Math.min(WORLD_WIDTH,petX??x)) };
+  const key = `${state.biome}|${state.x}|${state.y}|${state.dir}|${k}|${f}|${state.health}|${state.maximum}|${state.title}|${state.titlePosition}|${state.pet}|${state.petX}`;
   const due = now - sent.at >= KEEPALIVE_MS || (key !== sent.key && now - sent.at >= SEND_EVERY_MS);
   if (!due || !PLAYER_ANIMS.has(k)) return;
   state.s = ++sent.seq;
@@ -345,7 +345,7 @@ function drawRemotes(now) {
     }
     const latest=list.at(-1);drawRemotePet(a,b,renderAt);
     drawPlayerFigure(a.k, a.f, px, floor - py, a.dir, m.appearance);
-    drawPlayerNametag(a.k,a.f,px,floor-py,a.dir,m.name,latest.title,latest.health,latest.maximum);
+    drawPlayerNametag(a.k,a.f,px,floor-py,a.dir,m.name,latest.title,latest.health,latest.maximum,latest.titlePosition);
   }
 }
 
