@@ -78,6 +78,7 @@ function isState(m) {
   if (!isObj(m)) return false;
   const s = /** @type {Record<string, any>} */ (m);
   return int(s.s, 0, Number.MAX_SAFE_INTEGER) && int(s.biome, 0, 99) && num(s.x, 0, WORLD_WIDTH) && num(s.y, 0, 2000)
+    && num(s.health,0,10000000)&&num(s.maximum,1,10000000)&&s.health<=s.maximum&&typeof s.title==='string'&&s.title.length<=100&&typeof s.pet==='string'&&(s.pet===''||Object.hasOwn(monsterFrames,s.pet)&&(Object.hasOwn(bossMeta,s.pet)||s.pet==='Golden Imp'))&&num(s.petX,0,WORLD_WIDTH)
     && (s.dir === 1 || s.dir === -1) && typeof s.k === 'string' && PLAYER_ANIMS.has(s.k) && int(s.f, 0, art[s.k].length - 1);
 }
 
@@ -89,9 +90,10 @@ function validatorFor(role) {
     if (channel === 'fast') {
       if (msg.t !== 'state' || !isState(msg)) return bad('bad state');
       if (role === 'guest' && !isId(msg.id)) return bad('state without id');
-      const { t, s, biome, x, y, dir, k, f } = msg;
-      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f } : { t, s, biome, x, y, dir, k, f } };
+      const { t, s, biome, x, y, dir, k, f, health, maximum,title,pet,petX } = msg;
+      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,title,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,title,pet,petX } };
     }
+    if(msg.t==='heal-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad healing splat');
     if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
     if (msg.t==='arena-death'&&role==='host') return validArena(msg.key)&&isId(msg.epoch)?{ok:true,data:{t:msg.t,key:msg.key,epoch:msg.epoch}}:bad('bad death');
     if (msg.t==='arena-lock'&&role==='guest') return validArena(msg.key)&&typeof msg.locked==='boolean'?{ok:true,data:{t:msg.t,key:msg.key,locked:msg.locked}}:bad('bad lock');
@@ -220,6 +222,7 @@ function rosterMessage() {
 
 /** @param {string} from @param {any} msg */
 function onHostMessage(from, msg) {
+  if(msg.t==='heal-splat'){const sample=members.get(from)?.samples.at(-1);if(!sample||sample.biome!==msg.biome)return;const relay={...msg,from};showRemoteHeal(relay);for(const id of session.peers())if(id!==from)sendTo(id,'reliable',relay);return;}
   if(msg.t.startsWith('arena-')){if(members.has(from))hostArena(from,msg);return;}
   if (msg.t === 'hello') {
     const old = members.get(from);
@@ -244,6 +247,7 @@ function onHostMessage(from, msg) {
 /** @param {any} msg */
 function onGuestMessage(msg) {
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
+  if(msg.t==='heal-splat'){showRemoteHeal(msg);return;}
   if(msg.t.startsWith('arena-')){receiveArena(msg);return;}
   if (msg.t === 'roster') {
     if (!msg.members.some((/** @type {any} */ m) => m.id === s.you)) return; // the host hasn't processed our hello yet
@@ -290,15 +294,15 @@ function addSample(id, msg) {
   if (!m || msg.s <= m.lastSeq) return; // 'fast' is unordered: drop anything older than what we have
   m.lastSeq = msg.s;
   const now = performance.now();
-  m.samples.push({ at: now, s: msg.s, biome: msg.biome, x: msg.x, y: msg.y, dir: msg.dir, k: msg.k, f: msg.f });
+  m.samples.push({ at: now, s: msg.s, biome: msg.biome, x: msg.x, y: msg.y, dir: msg.dir, k: msg.k, f: msg.f,health:msg.health,maximum:msg.maximum,title:msg.title,pet:msg.pet,petX:msg.petX });
   while (m.samples.length > 2 && now - m.samples[0].at > SAMPLE_KEEP_MS) m.samples.shift();
 }
 
 /** @param {string} k @param {number} f @param {number} now */
 function sendState(k, f, now) {
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
-  const state = { t: 'state', s: 0, biome: currentBiome, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, dir: dir < 0 ? -1 : 1, k, f };
-  const key = `${state.biome}|${state.x}|${state.y}|${state.dir}|${k}|${f}`;
+  const state = { t: 'state', s: 0, biome: currentBiome, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, dir: dir < 0 ? -1 : 1, k, f,health:Math.max(0,Math.min(hp,maxHP())),maximum:maxHP(),title:achState?.title||'',pet:activePet&&ownedPets.includes(activePet)?activePet:'',petX:Math.max(0,Math.min(WORLD_WIDTH,petX??x)) };
+  const key = `${state.biome}|${state.x}|${state.y}|${state.dir}|${k}|${f}|${state.health}|${state.maximum}|${state.title}|${state.pet}|${state.petX}`;
   const due = now - sent.at >= KEEPALIVE_MS || (key !== sent.key && now - sent.at >= SEND_EVERY_MS);
   if (!due || !PLAYER_ANIMS.has(k)) return;
   state.s = ++sent.seq;
@@ -339,12 +343,28 @@ function drawRemotes(now) {
       px = a.x + (b.x - a.x) * t;
       py = a.y + (b.y - a.y) * t;
     }
+    const latest=list.at(-1);drawRemotePet(a,b,renderAt);
     drawPlayerFigure(a.k, a.f, px, floor - py, a.dir, m.appearance);
-    drawPlayerNametag(a.k, a.f, px, floor - py, a.dir, m.name, null);
+    drawPlayerNametag(a.k,a.f,px,floor-py,a.dir,m.name,latest.title,latest.health,latest.maximum);
   }
 }
 
+function drawRemotePet(a,b,renderAt){
+  if(!a.pet)return;const rows=monsterFrames[a.pet];if(!rows)return;
+  let px=a.petX;const moving=!!b&&b.pet===a.pet&&Math.abs(b.petX-a.petX)>1,face=moving?Math.sign(b.petX-a.petX):a.dir;
+  if(moving&&b.at>a.at)px+=(b.petX-a.petX)*Math.max(0,Math.min(1,(renderAt-a.at)/(b.at-a.at)));
+  const row=rows[moving?1:0]||rows[0],im=row[Math.floor(clock*(moving?9:4))%row.length];if(!im?.naturalWidth)return;
+  const height=(monsterConfig[a.pet]?.[7]||150)*.25,width=height*im.naturalWidth/im.naturalHeight;
+  g.save();g.translate(px,floor);g.scale(face*(bossMeta[a.pet]?.flip?-1:1),1);g.drawImage(im,-width/2,-height,width,height);g.restore();
+}
+function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#FFE7A3',tint:'healingItem'});}
+function creditBossDamage(e,id,amount){if(!e.boss||amount<=0)return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;e.fightStarted??=clock;}
+function logFightDamage(e){if(!e.boss||!claimOnce('fight-log|'+e.mpId))return;const ledger=e.mpDamage||{};const ids=new Set([...Object.keys(ledger),session.you,...[...members].filter(([id,m])=>id!==session.you&&m.samples.at(-1)?.biome===currentBiome).map(([id])=>id)]);for(const id of ids){const name=members.get(id)?.name;if(id===session.you)sessionLog('You did '+(ledger[id]||0).toLocaleString()+' damage this fight');else if(name)sessionLog(name+' did '+(ledger[id]||0).toLocaleString()+' damage this fight');}}
 window.slayerParty = {
+  shareHeal(amount){if(!session||amount<=0)return;const msg={t:'heal-splat',biome:currentBiome,x,y:floor-155-y,amount:Math.round(amount)};if(session.isHost)broadcast('reliable',{...msg,from:session.you});else sendTo(session.hostId,'reliable',msg);},
+  isSharedFight(){return !!session&&!!currentArena();},
+  trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
+  bossDamage(e){return session&&currentArena()?e.mpDamage?.[session.you]||0:undefined;},
   enemyImpact(e,smashing,guthanSpecial){if(owns()){identify(e);sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});}},
   specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   sharedIce(){return !!session&&!!currentArena();},
@@ -387,7 +407,7 @@ const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)?curren
 const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
 const follows=()=>!!session&&!!currentArena()&&!owns();
 const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'?undefined:v));
-const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next']);
+const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted']);
 function rebase(e,offset){
   function walk(o){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){
     if(times.has(k)&&typeof o[k]==='number'&&(o[k]!==0||k==='animStart'||k==='deadAt'||k==='at'))o[k]+=offset;
@@ -549,11 +569,12 @@ function receiveArena(msg){
     if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage);return;}
     if(isNex(e)&&e.nexSpecial)return;
     const amount=Math.min(e.hp,msg.damage);
-    participate(e,msg.from);e.hp-=amount;interruptRegeneration();
+    participate(e,msg.from);creditBossDamage(e,msg.from,amount);e.hp-=amount;interruptRegeneration();
     // The attacking client's hitsplats arrive through arena-splats.
     if(e.hp===0)finishEnemyKill(e);
     else if(!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);
   }else if(msg.t==='arena-kill'&&!owns()){
+    logFightDamage(msg.enemy);
     if(deathLocked||hp<=0||!msg.eligible.includes(session.you)||rewarded.has(msg.enemy.mpId))return;
     rewarded.add(msg.enemy.mpId);
     if(rewarded.size>256)rewarded.delete(rewarded.values().next().value);
@@ -724,7 +745,7 @@ finishEnemyKill=function(target){
   if(rewarding||!session||!currentArena())return originalKill(target);
   if(!owns()||predicting||target.killRecorded)return;
   identify(target);if(localAttack)participate(target,session.you);
-  const eligible=[...(participants.get(target.mpId)||[])],wire=rebase(copy(target),-clock);
+  const eligible=[...(participants.get(target.mpId)||[])],wire=rebase(copy(target),-clock);logFightDamage(target);
   if(eligible.includes(session.you)&&!deathLocked&&hp>0)originalKill(target);
   else{
     target.killRecorded=true;target.deadAt=clock;target.hitAt=target.smashAt=0;
