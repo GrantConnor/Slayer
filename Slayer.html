@@ -1206,15 +1206,22 @@ function ccChallengeRows(e,q){
  const defs=combatDefs.filter(c=>c.boss===e.name&&!achState.completed[c.key+'-'+(c.streak||1)]);
  return defs.map(c=>row(c.title,c.test(q),!!q.abandoned));
 }
+let challengeHUDSignature='',challengeHUDLastUpdate=-Infinity;
+function createChallengeHUD(){
+ const panel=document.createElement('section');panel.id='challengeHUD';panel.setAttribute('aria-label','Achievement progress');
+ const heading=document.createElement('button');heading.type='button';heading.className='challengeHUDOpen';heading.textContent='Achievements [K]';heading.title='Open Achievement Log';heading.addEventListener('click',ev=>{ev.stopPropagation();if(!fortuneWindow.hidden||!statsWindow.hidden||!inv.hidden||!autoLootPanel.hidden||slayerChoiceOpen||playerNamePromptOpen||nexIcePrisonActive())return;if(!achPanel.hidden&&achPanelMode==='achievements')achClose();else achOpen('achievements');});
+ const status=document.createElement('div');status.className='challengeHUDStatus';const progress=document.createElement('progress');progress.max=1;progress.value=0;progress.setAttribute('aria-label','Achievement completion');const rows=document.createElement('div');rows.className='challengeHUDRows';panel.append(heading,status,progress,rows);
+ document.getElementById('slayerStage').append(panel);
+ const style=document.createElement('style');style.textContent=`#challengeHUD{position:absolute;left:6px;bottom:var(--bar-edge,6px);width:min(270px,max(118px,calc(50% - var(--chat-clearance,240px) - 8px)));max-height:43%;box-sizing:border-box;display:flex;flex-direction:column;gap:3px;padding:6px;background:#242019e8;border:1px solid #a58b5b;color:#e8d8b5;font:600 var(--bar-label,12px) 'Segoe UI',sans-serif;z-index:11;pointer-events:none}#challengeHUD .challengeHUDOpen{width:100%;padding:4px;margin:0;border:1px solid #a58b5b;background:#423524;color:#f4d18a;font:inherit;cursor:pointer;pointer-events:auto}#challengeHUD .challengeHUDOpen:hover{background:#655034}#challengeHUD .challengeHUDStatus{overflow-wrap:anywhere}#challengeHUD progress{width:100%;height:8px;flex-shrink:0;accent-color:#48ad58}#challengeHUD .challengeHUDRows{min-height:0;overflow-y:auto;pointer-events:auto;scrollbar-width:thin;scrollbar-color:#796849 #242019}#challengeHUD .challengeHUDRows div{line-height:1.25;overflow-wrap:anywhere}#challengeHUD .challengeHUDRows [data-state=ready]{color:#8dd599}#challengeHUD .challengeHUDRows [data-state=failed]{color:#f08272}#challengeHUD .challengeHUDRows [data-state=pending]{color:#e4c783}`;document.head.append(style);return {panel,status,progress,rows};
+}
+const challengeHUD=createChallengeHUD();
 function drawCombatChallengeHUD(){
- if(!currentBiome||!achState)return;const e=enemies.find(e=>e.boss&&e.hp>0&&e.ach?.ccInit)||enemies.find(e=>e.boss&&e.hp<=0&&e.ach?.ccInit&&clock-e.deadAt<8);if(!e)return;
- const q=e.ach,rows=ccChallengeRows(e,q);if(!rows.length)return;
- const left=18,w=276,rh=18,header=44,height=header+rows.length*rh+7,top=WORLD_HEIGHT-height-18;
- const done=rows.filter(r=>r.state==='ready').length;
- g.save();g.filter='none';g.globalAlpha=1;g.shadowBlur=0;g.textBaseline='middle';g.fillStyle='#242019e8';g.fillRect(left,top,w,height);g.strokeStyle='#a58b5b';g.lineWidth=1;g.strokeRect(left+.5,top+.5,w-1,height-1);
- g.textAlign='left';g.font='bold 12px Segoe UI,sans-serif';g.fillStyle='#ead8b5';g.fillText(isHardNex(e)?'THE FLAWLESS / THE ULTIMATE SLAYER':isNex(e)?'NEX CHALLENGE PROGRESS':'ACTIVE ACHIEVEMENTS',left+8,top+11,w-16);
- g.fillStyle='#493c2e';g.fillRect(left+8,top+23,w-16,10);g.fillStyle='#48ad58';g.fillRect(left+8,top+23,(w-16)*done/rows.length,10);
- rows.forEach((r,i)=>{g.fillStyle=r.state==='failed'?'#f08272':r.state==='ready'?'#8dd599':'#e4c783';g.font='12px Segoe UI,sans-serif';g.fillText((r.state==='failed'?'✗ ':r.state==='ready'?'✓ ':'○ ')+r.label,left+8,top+header+i*rh,w-16);});g.restore();
+ if(!achState||clock-challengeHUDLastUpdate<.15)return;challengeHUDLastUpdate=clock;
+ const e=currentBiome&&(enemies.find(e=>e.boss&&e.hp>0&&e.ach?.ccInit)||enemies.find(e=>e.boss&&e.hp<=0&&e.ach?.ccInit&&clock-e.deadAt<8));
+ let rows=e?ccChallengeRows(e,e.ach):[],done,total,label;
+ if(rows.length){done=rows.filter(r=>r.state==='ready').length;total=rows.length;label=(isHardNex(e)?'Flawless / Ultimate Slayer':isNex(e)?'Nex challenges':e.name+' challenges')+' · '+done+'/'+total;}
+ else{done=achDefs.filter(d=>achState.completed[d.id]).length;total=achDefs.length;label=done+' / '+total+' achievements completed';rows=[{label:e?'All tracked challenges unlocked':currentBiome&&bossMeta[huntTarget]?'Awaiting boss combat':'No active boss encounter',state:'pending'}];}
+ const sig=JSON.stringify([label,done,total,rows]);if(sig===challengeHUDSignature)return;challengeHUDSignature=sig;challengeHUD.status.textContent=label;challengeHUD.progress.max=Math.max(1,total);challengeHUD.progress.value=done;challengeHUD.rows.replaceChildren(...rows.map(r=>{const el=document.createElement('div');el.dataset.state=r.state;el.textContent=(r.state==='failed'?'✗ ':r.state==='ready'?'✓ ':'○ ')+r.label;return el;}));
 }
 function ccKill(e){if(!achState)return;if(e.chaosSummoned){for(const b of enemies)if(b.name==='Chaos Elemental'&&b.ach)b.ach.summonKills++;return;}if(!e.boss)return;const q=achGear(e);if(!q?.ccInit||hp<=0)return;
  q.balls=Math.max(q.balls,e.lavaBalls?.length||0);if(e.name==='Wildy Wyrm'){q.lavaBad=!!(q.lavaBad||e.wyrmLavaTouched);for(const c of combatDefs.filter(c=>c.boss===e.name&&['Survivor','Molten Overlord'].includes(c.title)))if(c.test(q))achMark(c.key);}if(isNex(e)){const rows=ccChallengeRows(e,q);sessionLog(e.name+' challenge: '+rows.filter(r=>r.state!=='ready').map(r=>r.label+' ('+r.state+')').join('; ')+(rows.every(r=>r.state==='ready')?'all requirements met.':''));}if(q.abandoned)return;const d=ccData(),add=(k,v)=>{if(!d[k].includes(v))d[k].push(v);};
