@@ -93,6 +93,7 @@ function validatorFor(role) {
       const { t, s, biome, x, y, dir, k, f, health, maximum,title,titlePosition,pet,petX } = msg;
       return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,title,titlePosition,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,title,titlePosition,pet,petX } };
     }
+    if(msg.t==='damage-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&['red','purple','normal'].includes(msg.tint)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad damage splat');
     if(msg.t==='heal-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad healing splat');
     if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
     if (msg.t==='arena-death'&&role==='host') return validArena(msg.key)&&isId(msg.epoch)?{ok:true,data:{t:msg.t,key:msg.key,epoch:msg.epoch}}:bad('bad death');
@@ -222,6 +223,7 @@ function rosterMessage() {
 
 /** @param {string} from @param {any} msg */
 function onHostMessage(from, msg) {
+  if(msg.t==='damage-splat'){if(!members.has(from))return;const relay={...msg,from};showRemoteDamage(relay);for(const id of session.peers())if(id!==from)sendTo(id,'reliable',relay);return;}
   if(msg.t==='heal-splat'){const sample=members.get(from)?.samples.at(-1);if(!sample||sample.biome!==msg.biome)return;const relay={...msg,from};showRemoteHeal(relay);for(const id of session.peers())if(id!==from)sendTo(id,'reliable',relay);return;}
   if(msg.t.startsWith('arena-')){if(members.has(from))hostArena(from,msg);return;}
   if (msg.t === 'hello') {
@@ -247,6 +249,7 @@ function onHostMessage(from, msg) {
 /** @param {any} msg */
 function onGuestMessage(msg) {
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
+  if(msg.t==='damage-splat'){showRemoteDamage(msg);return;}
   if(msg.t==='heal-splat'){showRemoteHeal(msg);return;}
   if(msg.t.startsWith('arena-')){receiveArena(msg);return;}
   if (msg.t === 'roster') {
@@ -357,6 +360,7 @@ function drawRemotePet(a,b,renderAt){
   const height=(monsterConfig[a.pet]?.[7]||150)*.25,width=height*im.naturalWidth/im.naturalHeight;
   g.save();g.translate(px,floor);g.scale(face*(bossMeta[a.pet]?.flip?-1:1),1);g.drawImage(im,-width/2,-height,width,height);g.restore();
 }
+function showRemoteDamage(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#fff',tint:msg.tint==='normal'?undefined:msg.tint});}
 function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#FFE7A3',tint:'healingItem'});}
 function creditBossDamage(e,id,amount){if(!e.boss||amount<=0)return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;e.fightStarted??=clock;}
 function logFightDamage(e){if(!e.boss||!claimOnce('fight-log|'+e.mpId))return;const ledger=e.mpDamage||{};const ids=new Set([...Object.keys(ledger),session.you,...[...members].filter(([id,m])=>id!==session.you&&m.samples.at(-1)?.biome===currentBiome).map(([id])=>id)]);for(const id of ids){const name=members.get(id)?.name;if(id===session.you)sessionLog('You did '+(ledger[id]||0).toLocaleString()+' damage this fight');else if(name)sessionLog(name+' did '+(ledger[id]||0).toLocaleString()+' damage this fight');}}
@@ -387,6 +391,7 @@ function drawPartyHUD(){
 }
 window.slayerParty = {
   drawPartyHUD,
+  shareDamage(amount,source){if(!session||amount<=0||!currentBiome)return;const msg={t:'damage-splat',biome:currentBiome,x:Math.max(0,Math.min(WORLD_WIDTH,x)),y:floor-155-y,amount:Math.round(amount),tint:/smoke|zamorak/i.test(source)?'purple':/bleed/i.test(source)?'red':'normal'};if(msg.amount<1)return;if(session.isHost)broadcast('reliable',{...msg,from:session.you});else sendTo(session.hostId,'reliable',msg);},
   shareHeal(amount){if(!session||amount<=0)return;const msg={t:'heal-splat',biome:currentBiome,x,y:floor-155-y,amount:Math.round(amount)};if(session.isHost)broadcast('reliable',{...msg,from:session.you});else sendTo(session.hostId,'reliable',msg);},
   isSharedFight(){return !!session&&!!currentArena();},
   trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
