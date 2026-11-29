@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>netcode realm</title>
+<script type="module">
+  // One player per iframe: its own WebSocket, RTCPeerConnection and RTCDataChannel globals,
+  // so the loopback test can break one side without hooks in the module.
+  const NativeWebSocket = WebSocket;
+  window.sockets = [];
+  window.WebSocket = class extends NativeWebSocket {
+    constructor(...args) {
+      super(...args);
+      window.sockets.push(this);
+    }
+  };
+  window.netcode = await import('../index.js');
+  window.dispatchEvent(new Event('netcode-ready'));
+</script>
