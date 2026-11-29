@@ -92,6 +92,7 @@ function validatorFor(role) {
       const { t, s, biome, x, y, dir, k, f } = msg;
       return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f } : { t, s, biome, x, y, dir, k, f } };
     }
+    if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
     if (msg.t==='arena-death'&&role==='host') return validArena(msg.key)&&isId(msg.epoch)?{ok:true,data:{t:msg.t,key:msg.key,epoch:msg.epoch}}:bad('bad death');
     if (msg.t==='arena-lock'&&role==='guest') return validArena(msg.key)&&typeof msg.locked==='boolean'?{ok:true,data:{t:msg.t,key:msg.key,locked:msg.locked}}:bad('bad lock');
     if (msg.t==='arena-transfer'&&role==='guest') return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.owner)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&Array.isArray(msg.credit)&&msg.credit.length<=24&&msg.credit.every(c=>isNpcId(c.id)&&Array.isArray(c.ids)&&c.ids.length<=MAX_PLAYERS&&c.ids.every(isId))?{ok:true,data:msg}:bad('bad transfer');
@@ -343,6 +344,10 @@ function drawRemotes(now) {
 }
 
 window.slayerParty = {
+  enemyImpact(e,smashing,guthanSpecial){if(owns()){identify(e);sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});}},
+  specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
+  sharedIce(){return !!session&&!!currentArena();},
+  claimCharge(e){return !session||!currentArena()||claimOnce(e.mpId+'|charge|'+e.nexSpecial?.mpAttack);},
   diagnostics(){return {role:!session?'offline':session.isHost?'host':'guest',arena:arenaKey,owner:session?owner===session.you?'local':'remote':null,epoch,ready,predicting,deathLocked,received,seq,hostDestination};},
   /** @param {string} k current local animation @param {number} f its frame */
   frame(k, f) {
@@ -363,6 +368,8 @@ window.slayerParty = {
 const arenaMembers=new Map(), arenaRooms=new Map(), participants=new Map(), rewarded=new Set(), hitTimes=new Map();
 let arenaKey='',owner='',epoch='',seq=0,received=0,lastWorld=0,idCounter=0,ready=false,localAttack=false,rewarding=false,predicting=false;
 let shadow=[],shadowVersion=-1;
+const seenImpacts=new Set(),hazardContacts=new Map(),localPrisons=new Map();
+function claimOnce(id){if(seenImpacts.has(id))return false;seenImpacts.add(id);if(seenImpacts.size>4096)seenImpacts.delete(seenImpacts.values().next().value);return true;}
 let hostDestination='',joiningHostPortal=false,deathLocked=false;
 const validSplat=h=>isObj(h)&&num(h.x,0,WORLD_WIDTH)&&num(h.y,-1000,2000)&&num(h.delay,0,2)&&num(h.amount,0,1000000)&&['#fff','#ffd05b','#f3ce80'].includes(h.color)&&(!h.tint||h.tint==='poison');
 const validArena=k=>typeof k==='string'&&(k===''||(k.length<=100&&/^\d+\|/.test(k)&&
@@ -382,7 +389,7 @@ function rebase(e,offset){
   }}walk(e);return e;
 }
 function resetArena(){
-  arenaMembers.clear();arenaRooms.clear();participants.clear();rewarded.clear();hitTimes.clear();
+  arenaMembers.clear();arenaRooms.clear();participants.clear();rewarded.clear();hitTimes.clear();seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
   arenaKey=owner=epoch=hostDestination='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;joiningHostPortal=false;deathLocked=false;
 }
 function deliver(id,msg){if(id===session.you)receiveArena(msg);else sendTo(id,'reliable',msg);}
@@ -453,6 +460,7 @@ function hostArena(from,msg){
     return;
   }
   if(from!==room.owner)return;
+  if(msg.t==='arena-impact'||msg.t==='arena-special-end'){for(const p of room.ids)if(p!==from&&!room.locked.has(p))deliver(p,msg);return;}
   if(msg.t==='arena-world'){
     if(msg.seq<=room.seq)return;
     room.seq=msg.seq;room.world=msg;
@@ -488,6 +496,11 @@ function receiveArena(msg){
       idCounter=Math.max(0,...enemies.map(e=>Number(e.mpId.split(':').at(-1))||0));
       seq=Math.max(seq,received,Number(msg.seq)||0);enemy=nearestEnemy();
     }return;
+  }
+  if(msg.t==='arena-impact'||msg.t==='arena-special-end'){
+    if(!ready||msg.epoch!==epoch||owns()||deathLocked||hp<=0||x<=safeX||!claimOnce(msg.id))return;
+    const e=rebase(copy(msg.enemy),clock);if(msg.t==='arena-impact')applyEnemyImpact(e,msg.smashing,msg.guthanSpecial);
+    else applySharedSpecialEnd(e);return;
   }
   if(msg.t==='arena-splats'){for(const h of msg.hits)splats.push({x:h.x,y:h.y,t:clock+h.delay,text:h.amount,color:h.color,tint:h.tint});return;}
   if(msg.t==='arena-owner'){
@@ -588,6 +601,7 @@ function arenaFrame(now){
   if(deathLocked&&key){x=Math.min(x,safeX-1);manualTarget=retaliationTarget=null;}
   if(key&&key!==hostDestination&&!session.isHost){returnGuestToHub();return;}
   if(key!==arenaKey){
+    seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
     arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;
     participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
     if(key){enemies=[];enemy=null;}
@@ -609,33 +623,49 @@ updateEnemies=function(dt){
   if(session&&deathLocked&&currentArena())return;
   if(!session||!currentArena()||owns())return originalUpdate(dt);
   if(!ready||arenaKey!==currentArena())return;
-  // Keep a separate local defensive simulation. Its state never overwrites the
-  // shared enemy array, and only the simulation owner can award kills.
-  const authoritative=enemies,oldManual=manualTarget,oldRetaliation=retaliationTarget;
-  if(shadowVersion!==received){
-    const previous=new Map(shadow.map(e=>[e.mpId,e]));
-    shadow=authoritative.map(e=>{
-      const old=previous.get(e.mpId);
-      if(!old)return JSON.parse(JSON.stringify(e));
-      // Keep attack timers and per-player hazard contacts in the defensive
-      // simulation, but refresh health and position from the shared world.
-      old.x=e.x;old.hp=e.hp;old.max=e.max;old.def=e.def;old.damage=e.damage;
-      if(e.hp<=0){old.deadAt=e.deadAt;old.anim=4;}
-      return old;
-    });shadowVersion=received;
+  // Followers never run originalUpdate: only the owner schedules or moves NPCs.
+  if(currentBiome!==6||hp<=0){shadowUntil=iceUntil=smokeUntil=0;}
+  if(clock<smokeUntil&&clock>=smokeTick&&hp>0){smokeTick+=2;const d=Math.min(hp,petIncomingDamage(Math.max(1,Math.round(maxHP()*.03))));achDamage();hp=loggedHP(hp-d,'Nex smoke damage over time',enemies.find(isNex)||null);splats.push({x,y:floor-155-y,t:clock,text:d,color:'#fff',tint:'purple'});if(!hp)trigger('Player Death');saveProgress();}
+  if(hp<=0||x<=safeX)return;
+  for(const e of enemies){if(e.hp<=0||hp<=0)continue;sharedHazards(e);}
+  resolvePlayerCollision();enemy=nearestEnemy();
+
+};
+function sharedDamage(e,amount,source,tint){
+  const actual=Math.min(hp,Math.max(0,amount));if(!actual)return;
+  ccDamage(e);hp=loggedHP(hp-actual,source,e,{sharedSnapshot:received});
+  splats.push({x,y:floor-155-y,t:clock,text:actual,color:'#fff',tint});
+  if(!hp)trigger('Player Death');saveProgress();
+}
+function sharedHazards(e){
+  const a=e.nexSpecial;
+  if(a&&a.mpAttack){
+    const id=e.mpId+'|'+a.mpAttack;
+    if(claimOnce(id+'|notice')){notice=a.siphon?'A Siphon should solve this!':NEX_QUOTES[a.phase];noticeUntil=a.ends;}
+    if(a.phase===0&&e.anim===1&&clock>=a.chargeAt&&clock<a.ends&&Math.abs(x-e.x)<=55&&y<85&&claimOnce(e.mpId+'|charge|'+a.mpAttack))nexSpecialDamage(e,2.5);
+    if(a.phase===1){for(let tick=1;tick<=6&&hp>0;tick++)if(clock>=a.bleedStart+tick*.5&&claimOnce(id+'|bleed|'+tick))sharedDamage(e,isHardNex(e)?35:20,'Nex shadow bleed','red');}
+    if(a.phase===3){if(!localPrisons.has(id)){localPrisons.set(id,0);iceUntil=a.ends;y=vy=0;act='';stopHeldAttack();keys.clear();}if(localPrisons.get(id)>=5)iceUntil=0;}
   }
-  predicting=true;
-  try{
-    enemies=shadow;enemy=nearestEnemy();
-    retaliationTarget=shadow.find(e=>e.mpId===oldRetaliation?.mpId)||null;
-    originalUpdate(dt);shadow=enemies;
-  }finally{
-    const ret=retaliationTarget?.mpId;
-    for(const e of shadow){const real=authoritative.find(o=>o.mpId===e.mpId);if(real&&e.ach)real.ach=e.ach;}
-    enemies=authoritative;enemy=nearestEnemy();manualTarget=oldManual;
-    retaliationTarget=authoritative.find(e=>e.mpId===ret)||oldRetaliation;
-    predicting=false;
-  }
+  const eruption=e.eruption;
+  if(eruption?.mpAttack&&clock>=eruption.at&&clock<eruption.at+.9&&eruption.sites.some(v=>Math.abs(v-x)<=JAD_RADIUS)&&claimOnce(e.mpId+'|'+eruption.mpAttack))sharedDamage(e,boonDamage(petIncomingDamage(Math.max(1,Math.round(e.damage*5*(clock<(e.weakenUntil||0)?.7:1))))),'Jad eruption');
+  const combo=e.toragCombo;
+  if(combo?.mpAttack){for(let j=0;j<5&&hp>0;j++)if(clock>=combo.at+j*.25&&claimOnce(e.mpId+'|'+combo.mpAttack+'|'+j)&&Math.abs(e.x-x)<=minCombatDistance(e)+18){const r=rollHit(e.level,slayerLevel,e.damage*1.25*(clock<(e.weakenUntil||0)?.7:1),0,0,0,1,0,false,true);if(r.damage>0&&Math.random()<defenceDodge(totals(e)[1]))r.damage=0;sharedDamage(e,boonDamage(petIncomingDamage(r.damage)),'Torag combo');}}
+  for(const w of e.qbdWalls||[]){if(!w.mpAttack)continue;const id=e.mpId+'|'+w.mpAttack,old=hazardContacts.get(id)??w.x;hazardContacts.set(id,w.x);const d=qbdFireWallDamage(qbdWallDamageAt(old,w.x,x,floor-y,qbdWallGeometry(floor)));if(d&&claimOnce(id))sharedDamage(e,boonDamage(d),'Queen Black Dragon fire wall');}
+  for(const b of e.lavaBalls||[]){if(!b.mpAttack)continue;const id=e.mpId+'|'+b.mpAttack,old=hazardContacts.get(id)||{contact:false,at:-Infinity};const px=Math.max(x-25,Math.min(x+25,b.x)),py=Math.max(floor-y-145,Math.min(floor-y,b.y)),touch=(b.x-px)**2+(b.y-py)**2<=WYRM_LAVA_RADIUS**2;if(touch&&!old.contact&&clock>=old.at+1){old.at=clock;sharedDamage(e,250,'Wildy Wyrm lava ball');}old.contact=touch;hazardContacts.set(id,old);}
+}
+function applySharedSpecialEnd(e){
+  const a=e.nexSpecial;if(!a||!a.mpAttack||!claimOnce(e.mpId+'|end|'+a.mpAttack))return;
+  if(a.phase===1&&(e.x-x)*dir>=0)nexSpecialDamage(e,4);
+  if(a.phase===2&&!a.siphon&&Math.abs(x-a.anchor)<250)nexSpecialDamage(e,isHardNex(e)?6:2.3,false);
+  if(a.phase===3){if((localPrisons.get(e.mpId+'|'+a.mpAttack)||0)<5)nexSpecialDamage(e,8);iceUntil=0;}
+}
+const originalClickPrison=clickNexPrison;
+clickNexPrison=function(event){
+  if(!follows())return originalClickPrison(event);
+  const e=nexActive(),a=e?.nexSpecial;if(!a||a.phase!==3)return false;
+  const id=e.mpId+'|'+a.mpAttack,r=c.getBoundingClientRect(),px=(event.clientX-r.left)*WORLD_WIDTH/r.width,py=(event.clientY-r.top)*WORLD_HEIGHT/r.height,b=nexPrisonBounds();
+  if(clock<a.ends&&px>=b.left&&px<=b.right&&py>=b.top&&py<=b.bottom){const count=Math.min(5,(localPrisons.get(id)||0)+1);localPrisons.set(id,count);if(count===5){iceUntil=0;notice='Ice prison destroyed!';noticeUntil=clock+2;}}
+  return true;
 };
 combatAttack=function(){
   if(!session||!currentArena())return originalAttack();
