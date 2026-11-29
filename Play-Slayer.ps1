@@ -58,7 +58,7 @@ try {
         -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         throw 'Install Node.js LTS before launching Slayer Hub.'
     }
-    foreach ($file in @('package.json','main.js','preload.js','updater.js','Slayer.html','Splash.html','Loading.gif','assets/interface/gold.png')) {
+    foreach ($file in @('package.json','main.js','preload.js','updater.js','Slayer.html','multiplayer-client.js','netcode/index.js','netcode/signaling-client.js','netcode/peer.js','netcode/limits.js','netcode/result.js','Splash.html','Loading.gif','assets/interface/gold.png')) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing game file: $file" }
     }
     $pkg = Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json

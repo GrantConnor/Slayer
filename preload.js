@@ -4,3 +4,5 @@ contextBridge.exposeInMainWorld('slayerSave',{ready:()=>ipcRenderer.send("game-r
 contextBridge.exposeInMainWorld('slayerUpdates',{check:()=>ipcRenderer.send('update-check'),restart:()=>ipcRenderer.send('update-restart'),onStatus:fn=>ipcRenderer.on('update-status',(_e,status)=>fn(status))});
 
 contextBridge.exposeInMainWorld('slayerSessionLog',{append:message=>ipcRenderer.send('session-log-append',message)});
+
+contextBridge.exposeInMainWorld('slayerApp',{version:ipcRenderer.sendSync('app-version')});
