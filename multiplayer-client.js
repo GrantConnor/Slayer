@@ -92,6 +92,11 @@ function validatorFor(role) {
       const { t, s, biome, x, y, dir, k, f } = msg;
       return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f } : { t, s, biome, x, y, dir, k, f } };
     }
+    if (msg.t === 'arena-enter' && role==='host') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad arena');
+    if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
+    if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)?{ok:true,data:msg}:bad('bad world');
+    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.enemy)&&int(msg.damage,1,1000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
+    if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
     if (role === 'host' && msg.t === 'hello') {
       const name = cleanName(msg.name), appearance = cleanAppearance(msg.appearance);
       return name && appearance ? { ok: true, data: { t: 'hello', name, appearance } } : bad('bad hello');
@@ -158,6 +163,7 @@ async function joinParty() {
 /** @param {import('./netcode/index.js').Session} s @param {string} name */
 function start(s, name) {
   session = s;
+  resetArena();
   members.clear();
   members.set(s.you, { name, isHost: s.isHost, appearance: localAppearance(), samples: [], lastSeq: -1 });
   sent = { key: '', at: 0, seq: 0 };
@@ -171,12 +177,15 @@ function start(s, name) {
   s.on('peer-left', ({ peerId, reason }) => {
     const m = members.get(peerId);
     members.delete(peerId);
+    if (s.isHost) setPeerArena(peerId,'');
     broadcast('reliable', rosterMessage());
     render();
     if (m) setStatus(m.name + (reason === 'left' ? ' left the party.' : ' lost connection.'));
   });
   s.on('closed', ({ reason }) => {
     session = null;
+    resetArena();
+    if(currentArena())originalSpawn();
     members.clear();
     render();
     setStatus(closedMessage(reason));
@@ -202,6 +211,7 @@ function rosterMessage() {
 
 /** @param {string} from @param {any} msg */
 function onHostMessage(from, msg) {
+  if(msg.t.startsWith('arena-')){if(members.has(from))hostArena(from,msg);return;}
   if (msg.t === 'hello') {
     const old = members.get(from);
     members.set(from, { name: msg.name, isHost: false, appearance: msg.appearance, samples: old?.samples ?? [], lastSeq: old?.lastSeq ?? -1 });
@@ -224,6 +234,7 @@ function onHostMessage(from, msg) {
 /** @param {any} msg */
 function onGuestMessage(msg) {
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
+  if(msg.t.startsWith('arena-')){receiveArena(msg);return;}
   if (msg.t === 'roster') {
     if (!msg.members.some((/** @type {any} */ m) => m.id === s.you)) return; // the host hasn't processed our hello yet
     const previous = new Map(members);
@@ -328,10 +339,216 @@ window.slayerParty = {
   frame(k, f) {
     if (!session) return;
     const now = performance.now();
+    arenaFrame(now);
     sendState(k, f, now);
     syncAppearance(now);
     drawRemotes(now);
   },
+};
+
+
+/* Shared encounter playtest: host routes one simulation owner per biome/hunt.
+ * The first entrant simulates the world until leaving; the host assigns successors.
+ * Individual player damage rolls and loot stay local. No changes to transport.
+ */
+const arenaMembers=new Map(), arenaRooms=new Map(), participants=new Map(), rewarded=new Set(), hitTimes=new Map();
+let arenaKey='',owner='',epoch='',seq=0,received=0,lastWorld=0,idCounter=0,ready=false,localAttack=false,rewarding=false,predicting=false;
+let shadow=[],shadowVersion=-1;
+const validArena=k=>typeof k==='string'&&(k===''||(k.length<=100&&/^\d+\|/.test(k)&&
+  Object.hasOwn(monsterConfig,k.slice(k.indexOf('|')+1))&&(huntRoster[Number(k.split('|')[0])]||[]).some(r=>r[0]===k.slice(k.indexOf('|')+1)&&r[2])));
+const validEnemy=e=>isObj(e)&&isId(e.mpId)&&typeof e.name==='string'&&Object.hasOwn(monsterConfig,e.name)&&
+  num(e.x,0,WORLD_WIDTH)&&num(e.home,0,WORLD_WIDTH)&&num(e.hp,0,10000000)&&num(e.max,1,10000000)&&e.hp<=e.max&&int(e.anim,0,7)&&(e.face===1||e.face===-1)&&num(e.level,0,1000);
+const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)?currentBiome+'|'+huntTarget:'';
+const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
+const follows=()=>!!session&&!!currentArena()&&!owns();
+const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'?undefined:v));
+const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next']);
+function rebase(e,offset){
+  function walk(o){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){
+    if(times.has(k)&&typeof o[k]==='number'&&(o[k]!==0||k==='animStart'||k==='deadAt'||k==='at'))o[k]+=offset;
+    else if(typeof o[k]==='object')walk(o[k]);
+  }}walk(e);return e;
+}
+function resetArena(){
+  arenaMembers.clear();arenaRooms.clear();participants.clear();rewarded.clear();hitTimes.clear();
+  arenaKey=owner=epoch='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;
+}
+function deliver(id,msg){if(id===session.you)receiveArena(msg);else sendTo(id,'reliable',msg);}
+function setPeerArena(id,key){
+  const old=arenaMembers.get(id)||'';
+  if(old===key)return;
+  if(old){
+    const room=arenaRooms.get(old);arenaMembers.delete(id);
+    if(room){
+      room.ids.delete(id);
+      if(!room.ids.size)arenaRooms.delete(old);
+      else if(room.owner===id){
+        room.owner=room.ids.values().next().value;room.epoch=crypto.randomUUID();room.seq=0;room.world=null;room.kills.clear();
+        for(const p of room.ids)deliver(p,{t:'arena-owner',key:old,owner:room.owner,epoch:room.epoch});
+      }
+    }
+  }
+  if(!key)return;
+  let room=arenaRooms.get(key);
+  if(!room){room={owner:id,epoch:crypto.randomUUID(),seq:0,world:null,ids:new Set(),kills:new Set()};arenaRooms.set(key,room);}
+  room.ids.add(id);arenaMembers.set(id,key);
+  deliver(id,{t:'arena-owner',key,owner:room.owner,epoch:room.epoch});
+  if(room.world&&id!==room.owner)deliver(id,room.world);
+}
+function sendArena(msg){if(!session)return;if(session.isHost)hostArena(session.you,msg);else sendTo(session.hostId,'reliable',msg);}
+function hostArena(from,msg){
+  if(msg.t==='arena-enter'){setPeerArena(from,msg.key);return;}
+  const room=arenaRooms.get(msg.key);
+  if(!room||!room.ids.has(from)||room.epoch!==msg.epoch)return;
+  if(msg.t==='arena-hit'){
+    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,from});
+    return;
+  }
+  if(from!==room.owner)return;
+  if(msg.t==='arena-world'){
+    if(msg.seq<=room.seq)return;
+    room.seq=msg.seq;room.world=msg;
+    for(const p of room.ids)if(p!==from)deliver(p,msg);
+  }else if(msg.t==='arena-kill'){
+    if(room.kills.has(msg.enemy.mpId))return;
+    room.kills.add(msg.enemy.mpId);
+    if(room.kills.size>256)room.kills.delete(room.kills.values().next().value);
+    const eligible=msg.eligible.filter(p=>room.ids.has(p));
+    for(const p of eligible)if(p!==from)deliver(p,{...msg,eligible});
+  }
+}
+function identify(e){if(!e.mpId)e.mpId=epoch+':'+(++idCounter);return e.mpId;}
+function participate(e,id){const k=identify(e);if(!participants.has(k))participants.set(k,new Set());participants.get(k).add(id);}
+function receiveArena(msg){
+  if(!session||msg.key!==arenaKey||msg.key!==currentArena())return;
+  if(msg.t==='arena-owner'){
+    if(epoch===msg.epoch)return;
+    const wasReady=ready;
+    owner=msg.owner;epoch=msg.epoch;seq=received=idCounter=lastWorld=0;ready=true;
+    participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
+    if(owns()){
+      if(!wasReady||!enemies.length)originalSpawn();
+      for(const e of enemies){delete e.mpId;identify(e);}
+    }else if(!wasReady){enemies=[];enemy=null;}
+    return;
+  }
+  if(!ready||msg.epoch!==epoch)return;
+  if(msg.t==='arena-world'&&!owns()){
+    if(msg.seq<=received)return;
+    received=msg.seq;
+    const old=new Map(enemies.map(e=>[e.mpId,e])),fresh=[];
+    for(const wire of msg.enemies){
+      const data=rebase(copy(wire),clock),e=old.get(data.mpId);
+      if(e){for(const k of Object.keys(e))if(k!=='ach'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
+      else fresh.push(data);
+    }
+    enemies=fresh;enemy=nearestEnemy();
+  }else if(msg.t==='arena-hit'&&owns()){
+    const e=enemies.find(e=>e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
+    if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||Math.abs(sample.x-e.x)>450||Math.abs(sample.y)>100)return;
+    const key=msg.from+'|'+msg.enemy,now=performance.now();
+    if(now-(hitTimes.get(key)??-10000)<100)return;
+    hitTimes.set(key,now);
+    if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage);return;}
+    if(isNex(e)&&e.nexSpecial)return;
+    const amount=Math.min(e.hp,msg.damage);
+    participate(e,msg.from);e.hp-=amount;interruptRegeneration();
+    splats.push({x:e.x,y:floor-(monsterConfig[e.name]?.[7]||118),t:clock,text:amount,color:'#fff'});
+    if(e.hp===0)finishEnemyKill(e);
+    else if(!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);
+  }else if(msg.t==='arena-kill'&&!owns()){
+    if(!msg.eligible.includes(session.you)||rewarded.has(msg.enemy.mpId))return;
+    rewarded.add(msg.enemy.mpId);
+    if(rewarded.size>256)rewarded.delete(rewarded.values().next().value);
+    const e=rebase(copy(msg.enemy),clock),local=enemies.find(o=>o.mpId===e.mpId);
+    if(local?.ach)e.ach=local.ach;
+    e.killRecorded=false;e.hp=0;
+    rewarding=true;try{originalKill(e);}finally{rewarding=false;}
+  }
+}
+const originalSpawn=spawnEnemy,originalUpdate=updateEnemies,originalAttack=combatAttack,originalKill=finishEnemyKill,originalCollision=resolvePlayerCollision;
+function arenaFrame(now){
+  const key=currentArena();
+  if(key!==arenaKey){
+    arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;
+    participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
+    if(key){enemies=[];enemy=null;}
+    sendArena({t:'arena-enter',key});
+  }
+  if(!owns()||!key||now-lastWorld<100)return;
+  lastWorld=now;
+  const world=enemies.slice(0,24).map(e=>{identify(e);return rebase(copy(e),-clock);});
+  const msg={t:'arena-world',key,epoch,seq:++seq,enemies:world};
+  if(new TextEncoder().encode(JSON.stringify(msg)).length<15500)sendArena(msg);
+}
+spawnEnemy=function(){if(session&&currentArena())return;return originalSpawn();};
+resolvePlayerCollision=function(){if(follows()){x=qbdPlayerBoundary(x);return;}return originalCollision();};
+updateEnemies=function(dt){
+  if(!session||!currentArena()||owns())return originalUpdate(dt);
+  if(!ready||arenaKey!==currentArena())return;
+  // Keep a separate local defensive simulation. Its state never overwrites the
+  // shared enemy array, and only the simulation owner can award kills.
+  const authoritative=enemies,oldManual=manualTarget,oldRetaliation=retaliationTarget;
+  if(shadowVersion!==received){
+    const previous=new Map(shadow.map(e=>[e.mpId,e]));
+    shadow=authoritative.map(e=>{
+      const old=previous.get(e.mpId);
+      if(!old)return JSON.parse(JSON.stringify(e));
+      // Keep attack timers and per-player hazard contacts in the defensive
+      // simulation, but refresh health and position from the shared world.
+      old.x=e.x;old.hp=e.hp;old.max=e.max;old.def=e.def;old.damage=e.damage;
+      if(e.hp<=0){old.deadAt=e.deadAt;old.anim=4;}
+      return old;
+    });shadowVersion=received;
+  }
+  predicting=true;
+  try{
+    enemies=shadow;enemy=nearestEnemy();
+    retaliationTarget=shadow.find(e=>e.mpId===oldRetaliation?.mpId)||null;
+    originalUpdate(dt);shadow=enemies;
+  }finally{
+    const ret=retaliationTarget?.mpId;
+    for(const e of shadow){const real=authoritative.find(o=>o.mpId===e.mpId);if(real&&e.ach)real.ach=e.ach;}
+    enemies=authoritative;enemy=nearestEnemy();manualTarget=oldManual;
+    retaliationTarget=authoritative.find(e=>e.mpId===ret)||oldRetaliation;
+    predicting=false;
+  }
+};
+combatAttack=function(){
+  if(!session||!currentArena())return originalAttack();
+  if(!ready||arenaKey!==currentArena())return false;
+  const before=enemies.map(e=>({e,hp:e.hp,state:JSON.parse(JSON.stringify(e))}));
+  if(owns()){
+    localAttack=true;
+    try{return originalAttack();}
+    finally{localAttack=false;for(const b of before)if(b.e.hp<b.hp&&b.e.hp>0)participate(b.e,session.you);}
+  }
+  predicting=true;
+  try{return originalAttack();}
+  finally{
+    for(const b of before){
+      const damage=Math.max(0,b.hp-b.e.hp),ach=b.e.ach;
+      for(const k of Object.keys(b.e))if(!Object.hasOwn(b.state,k))delete b.e[k];
+      Object.assign(b.e,b.state);if(ach)b.e.ach=ach;
+      if(damage>0&&b.e.mpId)sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage))});
+    }
+    predicting=false;enemy=nearestEnemy();
+  }
+};
+finishEnemyKill=function(target){
+  if(rewarding||!session||!currentArena())return originalKill(target);
+  if(!owns()||predicting||target.killRecorded)return;
+  identify(target);if(localAttack)participate(target,session.you);
+  const eligible=[...(participants.get(target.mpId)||[])],wire=rebase(copy(target),-clock);
+  if(eligible.includes(session.you))originalKill(target);
+  else{
+    target.killRecorded=true;target.deadAt=clock;target.hitAt=target.smashAt=0;
+    target.poison=target.eruption=target.toragCombo=target.nexSpecial=null;
+    target.lavaBalls=[];target.qbdWalls=[];target.qbdWarning=target.qbdPendingWalls=0;
+    enemyAnim(target,4);
+  }
+  participants.delete(target.mpId);
+  sendArena({t:'arena-kill',key:arenaKey,epoch,enemy:wire,eligible});
 };
 
 // ---------- UI ----------
