@@ -18,8 +18,11 @@ Play-Slayer.cmd
 
 If you already have a clean checkout on main, use its existing Play-Slayer.cmd.
 Always launch with this file, not an older installed executable, HTML file,
-or Portable directory. The launcher checks origin/main before starting,
-fast-forwards only a clean checkout and installs dependencies when necessary.
+or Portable directory. The batch launcher now checks origin/main BEFORE loading Play-Slayer.ps1,
+so a broken PowerShell game launcher can be repaired by the next normal launch.
+It fast-forwards only a clean checkout and installs dependencies when necessary.
+If upgrading from a broken pre-bootstrap launcher, one manual Git pull is
+required to install the bootstrap itself; subsequent launches update automatically.
 If the network is unavailable it can play an existing local installation.
 
 ## In-game update status

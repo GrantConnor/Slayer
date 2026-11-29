@@ -53,7 +53,7 @@ function Update-Source {
     }
 }
 try {
-    Update-Source
+    if ($env:SLAYER_BOOTSTRAP_UPDATED -ne '1') { Update-Source }
     if (-not (Get-Command node -ErrorAction SilentlyContinue) -or
         -not (Get-Command npm.cmd -ErrorAction SilentlyContinue)) {
         throw 'Install Node.js LTS before launching Slayer Hub.'
