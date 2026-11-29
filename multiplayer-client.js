@@ -360,7 +360,33 @@ function drawRemotePet(a,b,renderAt){
 function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#FFE7A3',tint:'healingItem'});}
 function creditBossDamage(e,id,amount){if(!e.boss||amount<=0)return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;e.fightStarted??=clock;}
 function logFightDamage(e){if(!e.boss||!claimOnce('fight-log|'+e.mpId))return;const ledger=e.mpDamage||{};const ids=new Set([...Object.keys(ledger),session.you,...[...members].filter(([id,m])=>id!==session.you&&m.samples.at(-1)?.biome===currentBiome).map(([id])=>id)]);for(const id of ids){const name=members.get(id)?.name;if(id===session.you)sessionLog('You did '+(ledger[id]||0).toLocaleString()+' damage this fight');else if(name)sessionLog(name+' did '+(ledger[id]||0).toLocaleString()+' damage this fight');}}
+function drawPartyHUD(){
+  if(!session||!members.size)return;
+  const boss=currentBiome&&ready&&arenaKey===currentArena()?enemies.find(e=>e.boss&&e.hp>0):null;
+  const elapsed=boss?Math.max(1,clock-(boss.fightStarted??clock)):1;
+  const rows=[...members.entries()].sort(([a,am],[b,bm])=>a===session.you?-1:b===session.you?1:Number(bm.isHost)-Number(am.isHost));
+  const left=18,top=63,w=248,rowH=32,headerH=25,bh=14,barW=157;
+  g.save();g.filter='none';g.globalAlpha=1;g.shadowBlur=0;g.textBaseline='middle';
+  g.fillStyle='#242019e8';g.fillRect(left,top,w,headerH+rows.length*rowH+5);g.strokeStyle='#a58b5b';g.lineWidth=1;g.strokeRect(left+.5,top+.5,w-1,headerH+rows.length*rowH+4);
+  g.font='bold 13px Segoe UI, sans-serif';g.fillStyle='#e8d8b5';g.textAlign='left';g.fillText('PARTY',left+8,top+12);
+  g.textAlign='right';g.fillText('DPS',left+w-9,top+12);
+  rows.forEach(([id,m],i)=>{
+    const self=id===session.you,sample=self?null:m.samples.at(-1),known=self||!!sample;
+    const maximum=self?maxHP():sample?.maximum,health=self?hp:sample?.health;
+    const ratio=known?Math.max(0,Math.min(1,health/Math.max(1,maximum))):0;
+    const rowY=top+headerH+i*rowH,barY=rowY+15;
+    const damage=boss?.mpDamage?.[id]||0,dps=boss?Math.round(damage/elapsed):0;
+    g.textAlign='left';g.font='bold 12px Segoe UI, sans-serif';g.fillStyle=self?'#f3d184':'#f5ead4';
+    const label=m.name+(self?' (you)':'')+(known&&health<=0?' [KO]':'');g.fillText(label,left+8,rowY+7,barW);
+    g.fillStyle='#4b2725';g.fillRect(left+8,barY,barW,bh);
+    if(known){g.fillStyle=ratio<=.25?'#bd493c':ratio<=.5?'#c39b42':'#48ad58';g.fillRect(left+9,barY+1,(barW-2)*ratio,bh-2);}
+    g.strokeStyle='#796849';g.strokeRect(left+8.5,barY+.5,barW-1,bh-1);
+    g.font='bold 10px Segoe UI, sans-serif';g.textAlign='center';g.fillStyle='#fff';g.fillText(known?Math.round(health).toLocaleString()+' / '+Math.round(maximum).toLocaleString():'Connecting…',left+8+barW/2,barY+bh/2);
+    g.font='bold 13px Segoe UI, sans-serif';g.textAlign='right';g.fillStyle='#e6ca8a';g.fillText(dps.toLocaleString(),left+w-9,barY+bh/2);
+  });g.restore();
+}
 window.slayerParty = {
+  drawPartyHUD,
   shareHeal(amount){if(!session||amount<=0)return;const msg={t:'heal-splat',biome:currentBiome,x,y:floor-155-y,amount:Math.round(amount)};if(session.isHost)broadcast('reliable',{...msg,from:session.you});else sendTo(session.hostId,'reliable',msg);},
   isSharedFight(){return !!session&&!!currentArena();},
   trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
@@ -410,7 +436,7 @@ const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'?undefined:v));
 const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted']);
 function rebase(e,offset){
   function walk(o){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){
-    if(times.has(k)&&typeof o[k]==='number'&&(o[k]!==0||k==='animStart'||k==='deadAt'||k==='at'))o[k]+=offset;
+    if(times.has(k)&&typeof o[k]==='number'&&(o[k]!==0||k==='animStart'||k==='deadAt'||k==='at'||k==='fightStarted'))o[k]+=offset;
     else if(typeof o[k]==='object')walk(o[k]);
   }}walk(e);return e;
 }
