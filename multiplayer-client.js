@@ -347,6 +347,8 @@ window.slayerParty = {
   enemyImpact(e,smashing,guthanSpecial){if(owns()){identify(e);sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});}},
   specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   sharedIce(){return !!session&&!!currentArena();},
+  personalIceActive(e){return session&&currentArena()?personalIceCount(e)<5:undefined;},
+  personalIceClicks(e){return session&&currentArena()?personalIceCount(e):undefined;},
   claimCharge(e){return !session||!currentArena()||claimOnce(e.mpId+'|charge|'+e.nexSpecial?.mpAttack);},
   diagnostics(){return {role:!session?'offline':session.isHost?'host':'guest',arena:arenaKey,owner:session?owner===session.you?'local':'remote':null,epoch,ready,predicting,deathLocked,received,seq,hostDestination};},
   /** @param {string} k current local animation @param {number} f its frame */
@@ -369,6 +371,8 @@ const arenaMembers=new Map(), arenaRooms=new Map(), participants=new Map(), rewa
 let arenaKey='',owner='',epoch='',seq=0,received=0,lastWorld=0,idCounter=0,ready=false,localAttack=false,rewarding=false,predicting=false;
 let shadow=[],shadowVersion=-1;
 const seenImpacts=new Set(),hazardContacts=new Map(),localPrisons=new Map();
+function personalIceKey(e){return epoch+'|'+(e.nexSpecial?.mpAttack||e.mpId);}
+function personalIceCount(e){return localPrisons.get(personalIceKey(e))||0;}
 function claimOnce(id){if(seenImpacts.has(id))return false;seenImpacts.add(id);if(seenImpacts.size>4096)seenImpacts.delete(seenImpacts.values().next().value);return true;}
 let hostDestination='',joiningHostPortal=false,deathLocked=false;
 const validSplat=h=>isObj(h)&&num(h.x,0,WORLD_WIDTH)&&num(h.y,-1000,2000)&&num(h.delay,0,2)&&num(h.amount,0,1000000)&&['#fff','#ffd05b','#f3ce80'].includes(h.color)&&(!h.tint||h.tint==='poison');
@@ -644,7 +648,7 @@ function sharedHazards(e){
     if(claimOnce(id+'|notice')){notice=a.siphon?'A Siphon should solve this!':NEX_QUOTES[a.phase];noticeUntil=a.ends;}
     if(a.phase===0&&e.anim===1&&clock>=a.chargeAt&&clock<a.ends&&Math.abs(x-e.x)<=55&&y<85&&claimOnce(e.mpId+'|charge|'+a.mpAttack))nexSpecialDamage(e,2.5);
     if(a.phase===1){for(let tick=1;tick<=6&&hp>0;tick++)if(clock>=a.bleedStart+tick*.5&&claimOnce(id+'|bleed|'+tick))sharedDamage(e,isHardNex(e)?35:20,'Nex shadow bleed','red');}
-    if(a.phase===3){if(!localPrisons.has(id)){localPrisons.set(id,0);iceUntil=a.ends;y=vy=0;act='';stopHeldAttack();keys.clear();}if(localPrisons.get(id)>=5)iceUntil=0;}
+    if(a.phase===3){const prison=personalIceKey(e);if(!localPrisons.has(prison)){localPrisons.set(prison,0);iceUntil=a.ends;y=vy=0;act='';stopHeldAttack();keys.clear();}if(personalIceCount(e)>=5)iceUntil=0;}
   }
   const eruption=e.eruption;
   if(eruption?.mpAttack&&clock>=eruption.at&&clock<eruption.at+.9&&eruption.sites.some(v=>Math.abs(v-x)<=JAD_RADIUS)&&claimOnce(e.mpId+'|'+eruption.mpAttack))sharedDamage(e,boonDamage(petIncomingDamage(Math.max(1,Math.round(e.damage*5*(clock<(e.weakenUntil||0)?.7:1))))),'Jad eruption');
@@ -657,13 +661,14 @@ function applySharedSpecialEnd(e){
   const a=e.nexSpecial;if(!a||!a.mpAttack||!claimOnce(e.mpId+'|end|'+a.mpAttack))return;
   if(a.phase===1&&(e.x-x)*dir>=0)nexSpecialDamage(e,4);
   if(a.phase===2&&!a.siphon&&Math.abs(x-a.anchor)<250)nexSpecialDamage(e,isHardNex(e)?6:2.3,false);
-  if(a.phase===3){if((localPrisons.get(e.mpId+'|'+a.mpAttack)||0)<5)nexSpecialDamage(e,8);iceUntil=0;}
+  if(a.phase===3){if(personalIceCount(e)<5)nexSpecialDamage(e,8);iceUntil=0;}
 }
 const originalClickPrison=clickNexPrison;
 clickNexPrison=function(event){
-  if(!follows())return originalClickPrison(event);
+  if(!session||!currentArena())return originalClickPrison(event);
   const e=nexActive(),a=e?.nexSpecial;if(!a||a.phase!==3)return false;
-  const id=e.mpId+'|'+a.mpAttack,r=c.getBoundingClientRect(),px=(event.clientX-r.left)*WORLD_WIDTH/r.width,py=(event.clientY-r.top)*WORLD_HEIGHT/r.height,b=nexPrisonBounds();
+  if(!nexIcePrisonActive())return false;
+  const id=personalIceKey(e),r=c.getBoundingClientRect(),px=(event.clientX-r.left)*WORLD_WIDTH/r.width,py=(event.clientY-r.top)*WORLD_HEIGHT/r.height,b=nexPrisonBounds();
   if(clock<a.ends&&px>=b.left&&px<=b.right&&py>=b.top&&py<=b.bottom){const count=Math.min(5,(localPrisons.get(id)||0)+1);localPrisons.set(id,count);if(count===5){iceUntil=0;notice='Ice prison destroyed!';noticeUntil=clock+2;}}
   return true;
 };
