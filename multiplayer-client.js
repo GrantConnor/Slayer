@@ -362,7 +362,10 @@ function drawRemotePet(a,b,renderAt){
 }
 function showRemoteDamage(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#fff',tint:msg.tint==='normal'?undefined:msg.tint});}
 function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#FFE7A3',tint:'healingItem'});}
-function creditBossDamage(e,id,amount){if(!e.boss||amount<=0)return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;e.fightStarted??=clock;}
+const farmingSeen=new Map(),partyFarming=new Map();
+function resetPartyFarming(){farmingSeen.clear();partyFarming.clear();}
+function observeFarmingDamage(e){if(!currentBiome||bossMeta[huntTarget]||e.boss||!e.farmingId)return;const seen=farmingSeen.get(e.farmingId)||{};for(const [id,total] of Object.entries(e.mpDamage||{})){if(!Number.isFinite(total)||total<=0)continue;const delta=Math.max(0,total-(seen[id]||0));if(!delta)continue;seen[id]=total;const stats=partyFarming.get(id)||{damage:0,started:clock};stats.damage+=delta;partyFarming.set(id,stats);if(id===session?.you)recordFarmingDamage(delta);}farmingSeen.set(e.farmingId,seen);}
+function creditBossDamage(e,id,amount){if(amount<=0)return;if(!e.boss&&bossMeta[huntTarget])return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;e.fightStarted??=clock;if(!e.boss){e.farmingId??=crypto.randomUUID();observeFarmingDamage(e);}}
 function logFightDamage(e){if(!e.boss||!claimOnce('fight-log|'+e.mpId))return;const ledger=e.mpDamage||{};const ids=new Set([...Object.keys(ledger),session.you,...[...members].filter(([id,m])=>id!==session.you&&m.samples.at(-1)?.biome===currentBiome).map(([id])=>id)]);for(const id of ids){const name=members.get(id)?.name;if(id===session.you)sessionLog('You did '+(ledger[id]||0).toLocaleString()+' damage this fight');else if(name)sessionLog(name+' did '+(ledger[id]||0).toLocaleString()+' damage this fight');}}
 function drawPartyHUD(){
   if(!session||!members.size)return;
@@ -379,7 +382,7 @@ function drawPartyHUD(){
     const maximum=self?maxHP():sample?.maximum,health=self?hp:sample?.health;
     const ratio=known?Math.max(0,Math.min(1,health/Math.max(1,maximum))):0;
     const rowY=top+headerH+i*rowH,barY=rowY+15;
-    const damage=boss?.mpDamage?.[id]||0,dps=boss?Math.round(damage/elapsed):0;
+    const damage=boss?.mpDamage?.[id]||0,stats=partyFarming.get(id),regular=currentBiome&&huntTarget&&!bossMeta[huntTarget],dps=boss?Math.round(damage/elapsed):regular?(self?Math.round(farmingDamage/farmingElapsed()):Math.round((stats?.damage||0)/Math.max(1,clock-(stats?.started??clock)))):0;
     g.textAlign='left';g.font='bold 12px Segoe UI, sans-serif';g.fillStyle=self?'#f3d184':'#f5ead4';
     const label=m.name+(self?' (you)':'')+(known&&health<=0?' [KO]':'');g.fillText(label,left+8,rowY+7,barW);
     g.fillStyle='#4b2725';g.fillRect(left+8,barY,barW,bh);
@@ -396,6 +399,7 @@ window.slayerParty = {
   isSharedFight(){return !!session&&!!currentArena();},
   trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
   bossDamage(e){return session&&currentArena()?e.mpDamage?.[session.you]||0:undefined;},
+  resetFarmingDamage:resetPartyFarming,
   enemyImpact(e,smashing,guthanSpecial){if(owns()){identify(e);sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});}},
   specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   sharedIce(){return !!session&&!!currentArena();},
@@ -586,7 +590,7 @@ function receiveArena(msg){
     const old=new Map(enemies.map(e=>[e.mpId,e])),fresh=[];
     for(const wire of msg.enemies){
       if(!wire.mpId.startsWith('npc:'+epoch+':'))continue;
-      const data=rebase(copy(wire),clock),e=old.get(data.mpId);
+      const data=rebase(copy(wire),clock),e=old.get(data.mpId);observeFarmingDamage(data);
       if(e){for(const k of Object.keys(e))if(k!=='ach'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
       else fresh.push(data);
     }
@@ -605,7 +609,7 @@ function receiveArena(msg){
     if(e.hp===0)finishEnemyKill(e);
     else if(!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);
   }else if(msg.t==='arena-kill'&&!owns()){
-    logFightDamage(msg.enemy);
+    observeFarmingDamage(msg.enemy);logFightDamage(msg.enemy);
     if(deathLocked||hp<=0||!msg.eligible.includes(session.you)||rewarded.has(msg.enemy.mpId))return;
     rewarded.add(msg.enemy.mpId);
     if(rewarded.size>256)rewarded.delete(rewarded.values().next().value);
