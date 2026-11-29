@@ -343,6 +343,7 @@ function drawRemotes(now) {
 }
 
 window.slayerParty = {
+  diagnostics(){return {role:!session?'offline':session.isHost?'host':'guest',arena:arenaKey,owner:session?owner===session.you?'local':'remote':null,epoch,ready,predicting,deathLocked,received,seq,hostDestination};},
   /** @param {string} k current local animation @param {number} f its frame */
   frame(k, f) {
     if (!session) return;
@@ -539,6 +540,7 @@ const originalSpawn=spawnEnemy,originalUpdate=updateEnemies,originalAttack=comba
 const originalOpenPortal=openPortal,originalEnterPortal=enterPortalHunt,originalOpenHunt=openHunt,originalTrigger=trigger,originalSafeEntry=safeZoneEntryX;
 trigger=function(a){
   if(a==='Player Death'&&act!==a&&session&&arenaKey&&ready&&bossMeta[huntTarget]){
+    damageLogEvent('multiplayer-death','Death before encounter handoff',hp,0,null,{lastDamage:damageLogLastEvent});
     if(owns())publishWorld(performance.now(),true);
     deathLocked=true;sendArena({t:'arena-death',key:arenaKey,epoch});
   }
