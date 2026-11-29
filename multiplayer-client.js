@@ -102,6 +102,7 @@ function validatorFor(role) {
     if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
     if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)?{ok:true,data:msg}:bad('bad world');
     if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
+    if(msg.t==='arena-unique')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&isNpcId(msg.enemy)&&typeof msg.boss==='string'&&!!bossMeta[msg.boss]&&typeof msg.item==='string'&&msg.item.length<=100&&isUniqueLoot(msg.item,msg.boss)&&(Object.hasOwn(equipmentCatalog,msg.item)||Object.hasOwn(slayerGear,msg.item))&&int(msg.count,1,100)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad unique drop');
     if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
     if (role === 'host' && msg.t === 'hello') {
       const name = cleanName(msg.name), appearance = cleanAppearance(msg.appearance);
@@ -347,6 +348,7 @@ window.slayerParty = {
   enemyImpact(e,smashing,guthanSpecial){if(owns()){identify(e);sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});}},
   specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   sharedIce(){return !!session&&!!currentArena();},
+  announceUnique(e,item,count){if(!session||!ready||!currentArena()||deathLocked||!e.boss||!isNpcId(e.mpId))return;sendArena({t:'arena-unique',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:e.mpId,boss:e.name,item,count});},
   personalIceActive(e){return session&&currentArena()?personalIceCount(e)<5:undefined;},
   personalIceClicks(e){return session&&currentArena()?personalIceCount(e):undefined;},
   claimCharge(e){return !session||!currentArena()||claimOnce(e.mpId+'|charge|'+e.nexSpecial?.mpAttack);},
@@ -439,6 +441,10 @@ function hostArena(from,msg){
   }
   const room=arenaRooms.get(msg.key);
   if(!room||!room.ids.has(from)||room.epoch!==msg.epoch)return;
+  if(msg.t==='arena-unique'){
+    if(room.locked.has(from)||!msg.enemy.startsWith('npc:'+room.epoch+':')||!bossMeta[msg.boss]||!isUniqueLoot(msg.item,msg.boss)||!claimOnce('unique-relay|'+from+'|'+msg.id))return;
+    for(const p of room.ids)if(p!==from)deliver(p,{...msg,from});return;
+  }
   if(msg.t==='arena-death'){
     if(!bossMeta[msg.key.slice(msg.key.indexOf('|')+1)])return;
     room.locked.add(from);room.lockedNames.add(members.get(from)?.name);
@@ -492,6 +498,10 @@ function receiveArena(msg){
   }
   if(msg.t==='arena-lock'){if(msg.key===hostDestination||msg.key===currentArena()){deathLocked=msg.locked;if(!msg.locked&&currentArena())portalNotice('Boss defeated. You may leave the safe zone.');}return;}
   if(msg.key!==arenaKey||msg.key!==currentArena())return;
+  if(msg.t==='arena-unique'){
+    if(!ready||msg.epoch!==epoch||msg.from===session.you||!claimOnce('unique-view|'+msg.from+'|'+msg.id))return;
+    const name=members.get(msg.from)?.name;if(name)sessionLog(name+' has received '+msg.item+(msg.count>1?' x'+msg.count:'')+'!');return;
+  }
   if(msg.t==='arena-transfer'){
     owner=msg.owner;epoch=msg.epoch;ready=true;participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
     for(const c of msg.credit)participants.set(c.id,new Set(c.ids));
@@ -669,7 +679,7 @@ clickNexPrison=function(event){
   const e=nexActive(),a=e?.nexSpecial;if(!a||a.phase!==3)return false;
   if(!nexIcePrisonActive())return false;
   const id=personalIceKey(e),r=c.getBoundingClientRect(),px=(event.clientX-r.left)*WORLD_WIDTH/r.width,py=(event.clientY-r.top)*WORLD_HEIGHT/r.height,b=nexPrisonBounds();
-  if(clock<a.ends&&px>=b.left&&px<=b.right&&py>=b.top&&py<=b.bottom){const count=Math.min(5,(localPrisons.get(id)||0)+1);localPrisons.set(id,count);if(count===5){iceUntil=0;notice='Ice prison destroyed!';noticeUntil=clock+2;}}
+  if(clock<a.ends&&px>=b.left&&px<=b.right&&py>=b.top&&py<=b.bottom){const count=Math.min(5,(localPrisons.get(id)||0)+1);localPrisons.set(id,count);if(count===5){iceUntil=0;updateEffectsHUD(performance.now());notice='Ice prison destroyed!';noticeUntil=clock+2;}}
   return true;
 };
 combatAttack=function(){
