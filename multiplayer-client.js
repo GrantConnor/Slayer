@@ -709,7 +709,7 @@ function sharedHazards(e){
     const id=e.mpId+'|'+a.mpAttack;
     if(claimOnce(id+'|notice')){notice=a.siphon?'A Siphon should solve this!':NEX_QUOTES[a.phase];noticeUntil=a.ends;}
     if(a.phase===0&&e.anim===1&&clock>=a.chargeAt&&clock<a.ends&&Math.abs(x-e.x)<=55&&y<85&&claimOnce(e.mpId+'|charge|'+a.mpAttack))nexSpecialDamage(e,2.5);
-    if(a.phase===1){for(let tick=1;tick<=6&&hp>0;tick++)if(clock>=a.bleedStart+tick*.5&&claimOnce(id+'|bleed|'+tick))sharedDamage(e,isHardNex(e)?35:20,'Nex shadow bleed','red','bleed');}
+    if(a.phase===1){for(let tick=1;tick<=6&&hp>0;tick++)if(clock>=a.bleedStart+tick*.5&&claimOnce(id+'|bleed|'+tick))sharedDamage(e,torvaDamage(isHardNex(e)?35:20),'Nex shadow bleed','red','bleed');}
     if(a.phase===3){const prison=personalIceKey(e);if(!localPrisons.has(prison)){localPrisons.set(prison,0);iceUntil=a.ends;y=vy=0;act='';stopHeldAttack();keys.clear();}if(personalIceCount(e)>=5)iceUntil=0;}
   }
   const eruption=e.eruption;
@@ -717,7 +717,7 @@ function sharedHazards(e){
   const combo=e.toragCombo;
   if(combo?.mpAttack){for(let j=0;j<5&&hp>0;j++)if(clock>=combo.at+j*.25&&claimOnce(e.mpId+'|'+combo.mpAttack+'|'+j)&&Math.abs(e.x-x)<=minCombatDistance(e)+18){const r=rollHit(e.level,slayerLevel,e.damage*1.25*(clock<(e.weakenUntil||0)?.7:1),0,0,0,1,0,false,true);if(r.damage>0&&Math.random()<defenceDodge(totals(e)[1]))r.damage=0;sharedDamage(e,boonDamage(petIncomingDamage(r.damage)),'Torag combo');}}
   for(const w of e.qbdWalls||[]){if(!w.mpAttack)continue;const id=e.mpId+'|'+w.mpAttack,old=hazardContacts.get(id)??w.x;hazardContacts.set(id,w.x);const d=qbdFireWallDamage(qbdWallDamageAt(old,w.x,x,floor-y,qbdWallGeometry(floor)));if(d&&claimOnce(id))sharedDamage(e,boonDamage(d),'Queen Black Dragon fire wall');}
-  for(const b of e.lavaBalls||[]){if(!b.mpAttack)continue;const id=e.mpId+'|'+b.mpAttack,old=hazardContacts.get(id)||{contact:false,at:-Infinity};const px=Math.max(x-25,Math.min(x+25,b.x)),py=Math.max(floor-y-145,Math.min(floor-y,b.y)),touch=(b.x-px)**2+(b.y-py)**2<=WYRM_LAVA_RADIUS**2;if(touch&&!old.contact&&clock>=old.at+1){old.at=clock;sharedDamage(e,250,'Wildy Wyrm lava ball');}old.contact=touch;hazardContacts.set(id,old);}
+  for(const b of e.lavaBalls||[]){if(!b.mpAttack)continue;const id=e.mpId+'|'+b.mpAttack,old=hazardContacts.get(id)||{contact:false,at:-Infinity};const px=Math.max(x-25,Math.min(x+25,b.x)),py=Math.max(floor-y-145,Math.min(floor-y,b.y)),touch=(b.x-px)**2+(b.y-py)**2<=WYRM_LAVA_RADIUS**2;if(touch&&!old.contact&&clock>=old.at+1){old.at=clock;sharedDamage(e,torvaDamage(250),'Wildy Wyrm lava ball');}old.contact=touch;hazardContacts.set(id,old);}
 }
 function applySharedSpecialEnd(e){
   const a=e.nexSpecial;if(!a||!a.mpAttack||!claimOnce(e.mpId+'|end|'+a.mpAttack))return;
