@@ -412,7 +412,7 @@ function setPeerArena(id,key){
 }
 function sendArena(msg){if(!session)return;if(session.isHost)hostArena(session.you,msg);else sendTo(session.hostId,'reliable',msg);}
 function closeEmptyArena(){
-  if(hostDestination&&!arenaRooms.has(hostDestination)){hostDestination='';broadcast('reliable',{t:'arena-destination',key:''});}
+  if(hostDestination&&!arenaRooms.has(hostDestination)){hostDestination='';deathLocked=false;broadcast('reliable',{t:'arena-destination',key:''});}
 }
 function hostArena(from,msg){
   if(msg.t==='arena-enter'){
@@ -433,7 +433,11 @@ function hostArena(from,msg){
     for(const ids of room.credit.values())ids.delete(from);
     deliver(from,{t:'arena-lock',key:msg.key,locked:true});
     // A dead simulator relinquishes ownership as soon as it reports death.
-    setPeerArena(from,'');closeEmptyArena();return;
+    setPeerArena(from,'');
+    if(room.ids.size&&[...room.ids].every(p=>room.locked.has(p))){
+      for(const p of [...room.ids])setPeerArena(p,'');
+    }
+    closeEmptyArena();return;
   }
   if(msg.t==='arena-splats'){
     if(room.locked.has(from))return;
@@ -473,7 +477,7 @@ function receiveArena(msg){
     if(currentBiome!==0&&currentArena()!==hostDestination)returnGuestToHub();
     return;
   }
-  if(msg.t==='arena-lock'){if(msg.key===hostDestination||msg.key===currentArena())deathLocked=msg.locked;return;}
+  if(msg.t==='arena-lock'){if(msg.key===hostDestination||msg.key===currentArena()){deathLocked=msg.locked;if(!msg.locked&&currentArena())portalNotice('Boss defeated. You may leave the safe zone.');}return;}
   if(msg.key!==arenaKey||msg.key!==currentArena())return;
   if(msg.t==='arena-transfer'){
     owner=msg.owner;epoch=msg.epoch;ready=true;participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
@@ -535,6 +539,7 @@ const originalSpawn=spawnEnemy,originalUpdate=updateEnemies,originalAttack=comba
 const originalOpenPortal=openPortal,originalEnterPortal=enterPortalHunt,originalOpenHunt=openHunt,originalTrigger=trigger,originalSafeEntry=safeZoneEntryX;
 trigger=function(a){
   if(a==='Player Death'&&act!==a&&session&&arenaKey&&ready&&bossMeta[huntTarget]){
+    if(owns())publishWorld(performance.now(),true);
     deathLocked=true;sendArena({t:'arena-death',key:arenaKey,epoch});
   }
   return originalTrigger(a);
@@ -579,14 +584,18 @@ openHunt=function(){
 function arenaFrame(now){
   const key=currentArena();
   if(deathLocked&&key){x=Math.min(x,safeX-1);manualTarget=retaliationTarget=null;}
-  if(!session.isHost&&key&&key!==hostDestination){returnGuestToHub();return;}
+  if(key&&key!==hostDestination&&!session.isHost){returnGuestToHub();return;}
   if(key!==arenaKey){
     arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;
     participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
     if(key){enemies=[];enemy=null;}
     sendArena({t:'arena-enter',key});
   }
-  if(!owns()||!key||now-lastWorld<100)return;
+  publishWorld(now);
+}
+function publishWorld(now,force=false){
+  const key=currentArena();
+  if(!owns()||!key||(!force&&now-lastWorld<100))return;
   lastWorld=now;
   const world=enemies.slice(0,24).map(e=>{identify(e);return {...rebase(copy(e),-clock),mpCredit:[...(participants.get(e.mpId)||[])]};});
   const msg={t:'arena-world',key,epoch,seq:++seq,enemies:world};
