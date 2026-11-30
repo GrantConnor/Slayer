@@ -364,9 +364,9 @@ function drawRemotePet(a,b,renderAt){
   if(!a.pet)return;const rows=useRows(monsterFrames[a.pet]);if(!rows)return;
   let px=a.petX;const moving=!!b&&b.pet===a.pet&&Math.abs(b.petX-a.petX)>1,face=moving?Math.sign(b.petX-a.petX):a.dir;
   if(moving&&b.at>a.at)px+=(b.petX-a.petX)*Math.max(0,Math.min(1,(renderAt-a.at)/(b.at-a.at)));
-  const row=rows[moving?1:0]||rows[0],im=row[Math.floor(clock*(moving?9:4))%row.length];if(!im?.naturalWidth)return;
+  const row=rows[moving?1:0]||rows[0],frameIndex=Math.floor(clock*(moving?9:4))%row.length,im=row[frameIndex];if(!im?.naturalWidth)return;
   const height=(monsterConfig[a.pet]?.[7]||150)*.25,width=height*im.naturalWidth/im.naturalHeight;
-  g.save();g.translate(px,floor);g.scale(face*(bossMeta[a.pet]?.flip?-1:1),1);g.drawImage(im,-width/2,-height,width,height);g.restore();
+  g.save();g.translate(px,floor);g.scale(face*(bossMeta[a.pet]?.flip?-1:1),1);const repaired=a.pet==="Wildy Wyrm"&&!moving?repairedMonsterSprite(a.pet,0,row,frameIndex,im):null;if(repaired){const rw=width*repaired.width/repaired.originalWidth,rh=height*repaired.height/repaired.originalHeight;g.drawImage(repaired.image,-rw/2,-rh,rw,rh);}else g.drawImage(im,-width/2,-height,width,height);g.restore();
 }
 function showRemoteDamage(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#fff',tint:msg.tint==='normal'?undefined:msg.tint});}
 function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#FFE7A3',tint:'healingItem'});}
