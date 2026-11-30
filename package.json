@@ -39,6 +39,7 @@
       "netcode/peer.js",
       "netcode/limits.js",
       "netcode/result.js",
+      "netcode/party-client.js",
       "Splash.html",
       "Loading.gif",
       "assets/**/*",
