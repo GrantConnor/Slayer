@@ -104,7 +104,7 @@ function validatorFor(role) {
     if (msg.t === 'arena-enter' && role==='host') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad arena');
     if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
     if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)?{ok:true,data:msg}:bad('bad world');
-    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
+    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&validHitDebuffs(msg.debuffs)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
     if(msg.t==='arena-unique')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&isNpcId(msg.enemy)&&typeof msg.boss==='string'&&!!bossMeta[msg.boss]&&typeof msg.item==='string'&&msg.item.length<=100&&isUniqueLoot(msg.item,msg.boss)&&(Object.hasOwn(equipmentCatalog,msg.item)||Object.hasOwn(slayerGear,msg.item))&&int(msg.count,1,100)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad unique drop');
     if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
     if (role === 'host' && msg.t === 'hello') {
@@ -442,6 +442,7 @@ const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)?curren
 const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
 const follows=()=>!!session&&!!currentArena()&&!owns();
 const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'?undefined:v));
+function validHitDebuffs(d){return d===undefined||!!d&&typeof d==='object'&&!Array.isArray(d)&&Object.keys(d).every(k=>['poison','stun','breakPower','breakDuration','weaken'].includes(k))&&int(d.poison,0,3)&&[0,1,2,3].includes(d.stun)&&[0,6].includes(d.weaken)&&[[0,0],[.3,8],[.4,10],[.5,12]].some(([power,duration])=>d.breakPower===power&&d.breakDuration===duration);}
 const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted']);
 function rebase(e,offset){
   function walk(o){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){
@@ -521,7 +522,7 @@ function hostArena(from,msg){
     if(room.locked.has(from))return;
     // Only NPC identities from this encounter may be damaged. Never relay a player ID.
     if(!isNpcId(msg.enemy)||room.ids.has(msg.enemy)||!msg.enemy.startsWith('npc:'+room.epoch+':'))return;
-    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,siphon:msg.siphon===true,from});
+    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,siphon:msg.siphon===true,debuffs:msg.debuffs,from});
     return;
   }
   if(from!==room.owner)return;
@@ -607,7 +608,7 @@ function receiveArena(msg){
     participate(e,msg.from);creditBossDamage(e,msg.from,amount);e.hp-=amount;interruptRegeneration();
     // The attacking client's hitsplats arrive through arena-splats.
     if(e.hp===0)finishEnemyKill(e);
-    else if(!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);
+    else {const d=msg.debuffs;if(d&&validHitDebuffs(d)){for(let i=0;i<d.poison;i++)applyVenom(e,clock);if(d.stun)e.stunUntil=Math.max(e.stunUntil||0,clock+d.stun);if(d.breakDuration){e.breakPower=d.breakPower;e.breakUntil=clock+d.breakDuration;}if(d.weaken)e.weakenUntil=clock+d.weaken;}if(!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);}
   }else if(msg.t==='arena-kill'&&!owns()){
     observeFarmingDamage(msg.enemy);logFightDamage(msg.enemy);
     if(deathLocked||hp<=0||!msg.eligible.includes(session.you)||rewarded.has(msg.enemy.mpId))return;
@@ -757,10 +758,10 @@ combatAttack=function(){
   try{return originalAttack();}
   finally{
     for(const b of before){
-      const damage=Math.max(0,b.hp-b.e.hp),healed=Math.max(0,b.e.hp-b.hp),ach=b.e.ach;
+      const damage=Math.max(0,b.hp-b.e.hp),healed=Math.max(0,b.e.hp-b.hp),ach=b.e.ach;const changed=(k)=>b.e[k]!==b.state[k],duration=k=>changed(k)?Math.max(0,Math.round((b.e[k]||0)-clock)):0,breakDuration=duration('breakUntil');const debuffs={poison:Math.min(3,Math.max(0,(b.e.poison?.length||0)-(b.state.poison?.length||0))),stun:duration('stunUntil'),breakPower:breakDuration?b.e.breakPower:0,breakDuration,weaken:duration('weakenUntil')};
       for(const k of Object.keys(b.e))if(!Object.hasOwn(b.state,k))delete b.e[k];
       Object.assign(b.e,b.state);if(ach)b.e.ach=ach;
-      if((damage>0||healed>0)&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage||healed)),siphon:healed>0});
+      if((damage>0||healed>0)&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage||healed)),siphon:healed>0,debuffs:validHitDebuffs(debuffs)?debuffs:undefined});
     }
     shareSplats(splatStart,before.map(b=>b.e));
     predicting=false;enemy=nearestEnemy();
