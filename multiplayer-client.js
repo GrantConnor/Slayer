@@ -418,6 +418,8 @@ window.slayerParty = {
   trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
   bossDamage(e){return session&&currentArena()?e.mpDamage?.[session.you]||0:undefined;},
   resetFarmingDamage:resetPartyFarming,
+  isLocalTreeTarget(id){return !!session&&session.you===id;},
+  treeWrathImpact(e){if(owns()&&e.treeWrath){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   bossCombatTarget(e){if(!owns()||!(e.boss||e.raidBoss))return null;return selectBossTarget(e,false);},
   enemyImpact(e,smashing,guthanSpecial){if(!owns())return true;identify(e);const ordinary=(e.boss||e.raidBoss)&&!smashing&&!guthanSpecial&&(!isRangedBoss(e)?e.anim!==5:true),ranged=isRangedBoss(e);const target=ordinary&&!ranged?selectBossTarget(e,true):null;e.mpTarget=target?.id||null;if(ordinary&&!ranged&&!target)return false;sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});return hp>0&&x>safeX&&(!e.mpTarget||e.mpTarget===session.you);},
   reflectDamage(e,amount){if(!session||!currentArena())return false;const local=enemies.find(v=>v.mpId===e.mpId);if(!local||local.hp<=0)return true;if(owns()){const d=Math.min(local.hp,amount);participate(local,session.you);creditBossDamage(local,session.you,d);local.hp-=d;showElysianReflection(local,d);if(!local.hp)finishEnemyKill(local);}else sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:local.mpId,damage:Math.min(1000000,amount),defence:totals(local)[1],reflection:true});return true;},
@@ -472,7 +474,7 @@ const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
 const follows=()=>!!session&&!!currentArena()&&!owns();
 const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'||k==='pbInvalid'?undefined:v));
 function validHitDebuffs(d){return d===undefined||!!d&&typeof d==='object'&&!Array.isArray(d)&&Object.keys(d).every(k=>['poison','stun','breakPower','breakDuration','weaken'].includes(k))&&int(d.poison,0,3)&&[0,3].includes(d.stun)&&[0,30].includes(d.weaken)&&[[0,0],[.3,90],[.4,90],[.5,90]].some(([power,duration])=>d.breakPower===power&&d.breakDuration===duration);}
-const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted']);
+const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted','treeRootNext']);
 function rebase(e,offset){
   function walk(o){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){
     if(times.has(k)&&typeof o[k]==='number'&&(o[k]!==0||k==='animStart'||k==='deadAt'||k==='at'||k==='fightStarted'))o[k]+=offset;
@@ -775,6 +777,7 @@ function sharedHazards(e){
   for(const b of e.lavaBalls||[]){if(!b.mpAttack)continue;const id=e.mpId+'|'+b.mpAttack,old=hazardContacts.get(id)||{contact:false,at:-Infinity};const px=Math.max(x-25,Math.min(x+25,b.x)),py=Math.max(floor-y-145,Math.min(floor-y,b.y)),touch=(b.x-px)**2+(b.y-py)**2<=WYRM_LAVA_RADIUS**2;if(touch&&!old.contact&&clock>=old.at+1){old.at=clock;sharedDamage(e,resolveIncomingDamage(250,e,'hazard'),'Wildy Wyrm lava ball');}old.contact=touch;hazardContacts.set(id,old);}
 }
 function applySharedSpecialEnd(e){
+  if(e.name==='Tree Sentinel'&&e.treeWrath){applyTreeWrathImpact(e,true);return;}
   const a=e.nexSpecial;if(!a||!a.mpAttack||!claimOnce(e.mpId+'|end|'+a.mpAttack))return;
   if(a.phase===1&&(e.x-x)*dir>=0)nexSpecialDamage(e,4);
   if(a.phase===2&&!a.siphon&&Math.abs(x-a.anchor)<250)nexSpecialDamage(e,isHardNex(e)?6:2.3,false);
