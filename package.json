@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test:launch": "node scripts/launch-test.mjs",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
