@@ -80,7 +80,7 @@ function isState(m) {
   if (!isObj(m)) return false;
   const s = /** @type {Record<string, any>} */ (m);
   return int(s.s, 0, Number.MAX_SAFE_INTEGER) && int(s.biome, 0, 99) && num(s.x, 0, WORLD_WIDTH) && num(s.y, 0, 2000)
-    && num(s.health,0,10000000)&&num(s.maximum,1,10000000)&&s.health<=s.maximum&&num(s.shield,0,Math.floor(s.maximum*.15))&&(s.shield===0||s.health===s.maximum)&&typeof s.title==='string'&&s.title.length<=100&&['top','left','right','below'].includes(s.titlePosition)&&typeof s.pet==='string'&&(s.pet===''||Object.hasOwn(monsterFrames,s.pet)&&(Object.hasOwn(bossMeta,s.pet)||s.pet==='Golden Imp'))&&num(s.petX,0,WORLD_WIDTH)
+    && num(s.health,0,10000000)&&num(s.maximum,1,10000000)&&s.health<=s.maximum&&num(s.defence,0,1000000)&&num(s.shield,0,Math.floor(s.maximum*.15))&&(s.shield===0||s.health===s.maximum)&&typeof s.title==='string'&&s.title.length<=100&&['top','left','right','below'].includes(s.titlePosition)&&typeof s.pet==='string'&&(s.pet===''||Object.hasOwn(monsterFrames,s.pet)&&(Object.hasOwn(bossMeta,s.pet)||s.pet==='Golden Imp'))&&num(s.petX,0,WORLD_WIDTH)
     && (s.dir === 1 || s.dir === -1) && typeof s.k === 'string' && PLAYER_ANIMS.has(s.k) && int(s.f, 0, art[s.k].length - 1);
 }
 
@@ -92,8 +92,8 @@ function validatorFor(role) {
     if (channel === 'fast') {
       if (msg.t !== 'state' || !isState(msg)) return bad('bad state');
       if (role === 'guest' && !isId(msg.id)) return bad('state without id');
-      const { t, s, biome, x, y, dir, k, f, health, maximum,shield,title,titlePosition,pet,petX } = msg;
-      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,shield,title,titlePosition,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,shield,title,titlePosition,pet,petX } };
+      const { t, s, biome, x, y, dir, k, f, health, maximum,shield,defence,title,titlePosition,pet,petX } = msg;
+      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,shield,defence,title,titlePosition,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,shield,defence,title,titlePosition,pet,petX } };
     }
     if(msg.t==='trade')return trading.validate(msg,role)?{ok:true,data:msg}:bad('bad trade');
     if(msg.t==='damage-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&['red','purple','normal','bloodShield'].includes(msg.tint)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad damage splat');
@@ -107,7 +107,7 @@ function validatorFor(role) {
     if (msg.t === 'arena-enter' && role==='host') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad arena');
     if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
     if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&(!raidKey(msg.key)||(int(msg.raidWave,1,3)&&typeof msg.raidCleared==='boolean'&&typeof msg.raidReady==='boolean'&&num(msg.raidDelay,0,5)&&typeof msg.raidFirst==='boolean'&&typeof msg.raidStarted==='boolean'&&Array.isArray(msg.raidPresent)&&msg.raidPresent.length<=MAX_PLAYERS&&msg.raidPresent.every(isId)))?{ok:true,data:msg}:bad('bad world');
-    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&validHitDebuffs(msg.debuffs)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
+    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&num(msg.defence,0,1000000)&&validHitDebuffs(msg.debuffs)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
     if(msg.t==='arena-unique')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&isNpcId(msg.enemy)&&typeof msg.boss==='string'&&!!bossMeta[msg.boss]&&typeof msg.item==='string'&&msg.item.length<=100&&isUniqueLoot(msg.item,msg.boss)&&(Object.hasOwn(equipmentCatalog,msg.item)||Object.hasOwn(slayerGear,msg.item))&&int(msg.count,1,100)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad unique drop');
     if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
     if (role === 'host' && msg.t === 'hello') {
@@ -305,15 +305,15 @@ function addSample(id, msg) {
   if (!m || msg.s <= m.lastSeq) return; // 'fast' is unordered: drop anything older than what we have
   m.lastSeq = msg.s;
   const now = performance.now();
-  m.samples.push({ at: now, s: msg.s, biome: msg.biome, x: msg.x, y: msg.y, dir: msg.dir, k: msg.k, f: msg.f,health:msg.health,maximum:msg.maximum,shield:msg.shield,title:msg.title,titlePosition:msg.titlePosition,pet:msg.pet,petX:msg.petX });
+  m.samples.push({ at: now, s: msg.s, biome: msg.biome, x: msg.x, y: msg.y, dir: msg.dir, k: msg.k, f: msg.f,health:msg.health,maximum:msg.maximum,shield:msg.shield,defence:msg.defence,title:msg.title,titlePosition:msg.titlePosition,pet:msg.pet,petX:msg.petX });
   while (m.samples.length > 2 && now - m.samples[0].at > SAMPLE_KEEP_MS) m.samples.shift();
 }
 
 /** @param {string} k @param {number} f @param {number} now */
 function sendState(k, f, now) {
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
-  const state = { t: 'state', s: 0, biome: currentBiome, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, dir: dir < 0 ? -1 : 1, k, f,health:Math.max(0,Math.min(hp,maxHP())),maximum:maxHP(),shield:activeBloodShield(),title:achState?.title||'',titlePosition:titlePosition(achState?.titlePosition),pet:activePet&&ownedPets.includes(activePet)?activePet:'',petX:Math.max(0,Math.min(WORLD_WIDTH,petX??x)) };
-  const key = `${state.biome}|${state.x}|${state.y}|${state.dir}|${k}|${f}|${state.health}|${state.maximum}|${state.shield}|${state.title}|${state.titlePosition}|${state.pet}|${state.petX}`;
+  const state = { t: 'state', s: 0, biome: currentBiome, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, dir: dir < 0 ? -1 : 1, k, f,health:Math.max(0,Math.min(hp,maxHP())),maximum:maxHP(),shield:activeBloodShield(),defence:totals(nearestEnemy())[1],title:achState?.title||'',titlePosition:titlePosition(achState?.titlePosition),pet:activePet&&ownedPets.includes(activePet)?activePet:'',petX:Math.max(0,Math.min(WORLD_WIDTH,petX??x)) };
+  const key = `${state.biome}|${state.x}|${state.y}|${state.dir}|${k}|${f}|${state.health}|${state.maximum}|${state.shield}|${state.defence}|${state.title}|${state.titlePosition}|${state.pet}|${state.petX}`;
   const due = now - sent.at >= KEEPALIVE_MS || (key !== sent.key && now - sent.at >= SEND_EVERY_MS);
   if (!due || !PLAYER_ANIMS.has(k)) return;
   state.s = ++sent.seq;
@@ -373,7 +373,8 @@ function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&
 const farmingSeen=new Map(),partyFarming=new Map();
 function resetPartyFarming(){farmingSeen.clear();partyFarming.clear();}
 function observeFarmingDamage(e){if(!currentBiome||bossMeta[huntTarget]||e.boss||!e.farmingId)return;const seen=farmingSeen.get(e.farmingId)||{};for(const [id,total] of Object.entries(e.mpDamage||{})){if(!Number.isFinite(total)||total<=0)continue;const delta=Math.max(0,total-(seen[id]||0));if(!delta)continue;seen[id]=total;const stats=partyFarming.get(id)||{damage:0,started:clock};stats.damage+=delta;partyFarming.set(id,stats);if(id===session?.you)recordFarmingDamage(delta);}farmingSeen.set(e.farmingId,seen);}
-function creditBossDamage(e,id,amount){if(amount<=0)return;if(!e.boss&&bossMeta[huntTarget])return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;const threat=e.mpThreat??={};const appearance=members.get(id)?.appearance;const eq=id===session.you?equipmentSlots:appearance?.equipment||appearance?.eq||appearance||{};threat[id]=(threat[id]||0)+amount*threatMultiplier(eq);e.fightStarted??=clock;if(!e.boss){e.farmingId??=crypto.randomUUID();observeFarmingDamage(e);}}
+function selectBossTarget(e,inRange){const ranged=isRangedBoss(e),candidates=[];for(const [id,member] of members){const self=id===session.you,s=self?{x,y,health:hp,biome:currentBiome}:member.samples.at(-1);if(!s||s.health<=0||s.biome!==currentBiome||s.x<=safeX||(!self&&performance.now()-s.at>2000)||(inRange&&!ranged&&Math.abs(s.x-e.x)>enemyAttackRange(e,18)))continue;const distance=Math.abs(s.x-e.x),front=(s.x-e.x)*(e.face||1)>=0;candidates.push({id,x:s.x,y:s.y,score:e.mpThreat?.[id]||0,distance,front});}candidates.sort((a,b)=>ranged?(Number(b.front)-Number(a.front)||a.distance-b.distance||a.id.localeCompare(b.id)):(b.score-a.score||a.distance-b.distance||a.id.localeCompare(b.id)));return candidates[0]||null;}
+function creditBossDamage(e,id,amount,reportedDefence){if(amount<=0)return;if(!e.boss&&bossMeta[huntTarget])return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;const threat=e.mpThreat??={};const appearance=members.get(id)?.appearance;const eq=id===session.you?equipmentSlots:appearance?.equipment||appearance?.eq||appearance||{};if(!isRangedBoss(e)&&(e.boss||e.raidBoss))threat[id]=(threat[id]||0)+amount*threatMultiplier(eq,id===session.you?totals(e)[1]:reportedDefence??members.get(id)?.samples.at(-1)?.defence??10);e.fightStarted??=clock;if(!e.boss){e.farmingId??=crypto.randomUUID();observeFarmingDamage(e);}}
 function logFightDamage(e){if(!e.boss||!claimOnce('fight-log|'+e.mpId))return;const ledger=e.mpDamage||{};const ids=new Set([...Object.keys(ledger),session.you,...[...members].filter(([id,m])=>id!==session.you&&m.samples.at(-1)?.biome===currentBiome).map(([id])=>id)]);for(const id of ids){const name=members.get(id)?.name;if(id===session.you)sessionLog('You did '+(ledger[id]||0).toLocaleString()+' damage this fight');else if(name)sessionLog(name+' did '+(ledger[id]||0).toLocaleString()+' damage this fight');}}
 function drawPartyHUD(){
   if(!session||!members.size)return;
@@ -417,8 +418,9 @@ window.slayerParty = {
   trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
   bossDamage(e){return session&&currentArena()?e.mpDamage?.[session.you]||0:undefined;},
   resetFarmingDamage:resetPartyFarming,
-  enemyImpact(e,smashing,guthanSpecial){if(!owns())return true;identify(e);const ordinary=e.boss&&!smashing&&!guthanSpecial&&e.anim!==5;const candidates=[];if(ordinary){const ranged=rangedWild(e)||e.name==='Dagannoth Supreme'||e.name==='TzTok-Jad';for(const [id,member] of members){const self=id===session.you,s=self?{x,y,health:hp,biome:currentBiome}:member.samples.at(-1);if(!s||s.health<=0||s.biome!==currentBiome||s.x<=safeX||(!ranged&&Math.abs(s.x-e.x)>enemyAttackRange(e,18)))continue;const score=e.mpThreat?.[id]||0;candidates.push({id,score});}}candidates.sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));e.mpTarget=ordinary?(candidates[0]?.id||session.you):null;sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});return !e.mpTarget||e.mpTarget===session.you;},
-  reflectDamage(e,amount){if(!session||!currentArena())return false;const local=enemies.find(v=>v.mpId===e.mpId);if(!local||local.hp<=0)return true;if(owns()){const d=Math.min(local.hp,amount);participate(local,session.you);creditBossDamage(local,session.you,d);local.hp-=d;showElysianReflection(local,d);if(!local.hp)finishEnemyKill(local);}else sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:local.mpId,damage:Math.min(1000000,amount),reflection:true});return true;},
+  bossCombatTarget(e){if(!owns()||!(e.boss||e.raidBoss))return null;return selectBossTarget(e,false);},
+  enemyImpact(e,smashing,guthanSpecial){if(!owns())return true;identify(e);const ordinary=(e.boss||e.raidBoss)&&!smashing&&!guthanSpecial&&(!isRangedBoss(e)?e.anim!==5:true),ranged=isRangedBoss(e);const target=ordinary&&!ranged?selectBossTarget(e,true):null;e.mpTarget=target?.id||null;if(ordinary&&!ranged&&!target)return false;sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});return hp>0&&x>safeX&&(!e.mpTarget||e.mpTarget===session.you);},
+  reflectDamage(e,amount){if(!session||!currentArena())return false;const local=enemies.find(v=>v.mpId===e.mpId);if(!local||local.hp<=0)return true;if(owns()){const d=Math.min(local.hp,amount);participate(local,session.you);creditBossDamage(local,session.you,d);local.hp-=d;showElysianReflection(local,d);if(!local.hp)finishEnemyKill(local);}else sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:local.mpId,damage:Math.min(1000000,amount),defence:totals(local)[1],reflection:true});return true;},
   specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   sharedIce(){return !!session&&!!currentArena();},
   announceUnique(e,item,count){if(!session||!ready||!currentArena()||deathLocked||!e.boss||!isNpcId(e.mpId))return;sendArena({t:'arena-unique',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:e.mpId,boss:e.name,item,count});},
@@ -553,7 +555,7 @@ function hostArena(from,msg){
     if(room.locked.has(from))return;
     // Only NPC identities from this encounter may be damaged. Never relay a player ID.
     if(!isNpcId(msg.enemy)||room.ids.has(msg.enemy)||!msg.enemy.startsWith('npc:'+room.epoch+':'))return;
-    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,siphon:msg.siphon===true,reflection:msg.reflection===true,debuffs:msg.debuffs,from});
+    if(from!==room.owner)deliver(room.owner,{t:msg.t,key:msg.key,epoch:msg.epoch,enemy:msg.enemy,damage:msg.damage,siphon:msg.siphon===true,reflection:msg.reflection===true,defence:msg.defence,debuffs:msg.debuffs,from});
     return;
   }
   if(from!==room.owner)return;
@@ -612,7 +614,7 @@ function receiveArena(msg){
   }
   if(msg.t==='arena-impact'||msg.t==='arena-special-end'){
     if(!ready||msg.epoch!==epoch||owns()||deathLocked||hp<=0||x<=safeX||!claimOnce(msg.id))return;
-    const e=rebase(copy(msg.enemy),clock),local=enemies.find(v=>v.mpId===e.mpId);if(local?.boss)e.ach=achGear(local);if(msg.t==='arena-impact'){if(!e.mpTarget||e.mpTarget===session.you)applyEnemyImpact(e,msg.smashing,msg.guthanSpecial);}
+    const e=rebase(copy(msg.enemy),clock),local=enemies.find(v=>v.mpId===e.mpId);if(local?.boss)e.ach=achGear(local);if(msg.t==='arena-impact'){if(isRangedBoss(e)||!e.mpTarget||e.mpTarget===session.you)applyEnemyImpact(e,msg.smashing,msg.guthanSpecial);}
     else applySharedSpecialEnd(e);return;
   }
   if(msg.t==='arena-splats'){for(const h of msg.hits)splats.push({x:h.x,y:h.y,t:clock+h.delay,text:h.amount,color:h.color,tint:h.tint});return;}
@@ -641,14 +643,14 @@ function receiveArena(msg){
     enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
     const e=enemies.find(e=>validEnemy(e)&&e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
-    if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||Math.abs(sample.x-e.x)>450||Math.abs(sample.y)>100)return;
+    if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(sample.x-e.x)>450)||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(sample.y)>100))return;
     const key=msg.from+'|'+msg.enemy+(msg.reflection?'|reflection':''),now=performance.now();
     if(!msg.reflection&&now-(hitTimes.get(key)??-10000)<100)return;
     hitTimes.set(key,now);
     if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage,clock,true);return;}
     if(msg.siphon||isNex(e)&&e.nexSpecial)return;
     const amount=Math.min(e.hp,msg.damage);
-    participate(e,msg.from);creditBossDamage(e,msg.from,amount);e.hp-=amount;interruptRegeneration();if(msg.reflection)showElysianReflection(e,amount);
+    participate(e,msg.from);creditBossDamage(e,msg.from,amount,msg.defence);e.hp-=amount;interruptRegeneration();if(msg.reflection)showElysianReflection(e,amount);
     // The attacking client's hitsplats arrive through arena-splats.
     if(e.hp===0)finishEnemyKill(e);
     else {const d=msg.debuffs;if(d&&validHitDebuffs(d)){for(let i=0;i<d.poison;i++)applyVenom(e,clock);if(d.stun)e.stunUntil=Math.max(e.stunUntil||0,clock+d.stun);if(d.breakDuration){e.breakPower=d.breakPower;e.breakUntil=clock+d.breakDuration;}if(d.weaken)e.weakenUntil=clock+d.weaken;}if(!msg.reflection&&!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);}
@@ -809,7 +811,7 @@ combatAttack=function(){
       const damage=Math.max(0,b.hp-b.e.hp),healed=Math.max(0,b.e.hp-b.hp),ach=b.e.ach;const changed=(k)=>b.e[k]!==b.state[k],duration=k=>changed(k)?Math.max(0,Math.round((b.e[k]||0)-clock)):0,breakDuration=duration('breakUntil');const debuffs={poison:Math.min(3,Math.max(0,(b.e.poison?.length||0)-(b.state.poison?.length||0))),stun:duration('stunUntil'),breakPower:breakDuration?b.e.breakPower:0,breakDuration,weaken:duration('weakenUntil')};
       for(const k of Object.keys(b.e))if(!Object.hasOwn(b.state,k))delete b.e[k];
       Object.assign(b.e,b.state);if(ach)b.e.ach=ach;
-      if((damage>0||healed>0)&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage||healed)),siphon:healed>0,debuffs:validHitDebuffs(debuffs)?debuffs:undefined});
+      if((damage>0||healed>0)&&isNpcId(b.e.mpId))sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:b.e.mpId,damage:Math.min(1000000,Math.round(damage||healed)),defence:totals(b.e)[1],siphon:healed>0,debuffs:validHitDebuffs(debuffs)?debuffs:undefined});
     }
     shareSplats(splatStart,before.map(b=>b.e));
     predicting=false;enemy=nearestEnemy();
