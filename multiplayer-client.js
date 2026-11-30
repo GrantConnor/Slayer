@@ -3,6 +3,7 @@
 // Reads the game's globals from Slayer.html (x, y, dir, floor, currentBiome, equipmentSlots, ...).
 // Slayer.html calls window.slayerParty.frame(k, f) once per frame, just before it draws the local player.
 import { hostRoom, joinRoom } from './netcode/index.js';
+import { createTrading } from './trading.js';
 
 const SIGNALING_URL = 'https://netcode-signaling.kwuasimoto.workers.dev';
 const GAME_ID = 'slayer-hub';
@@ -32,6 +33,7 @@ let session = null;
 let busy = false;
 /** @type {Map<string, Member>} */
 const members = new Map();
+const trading=createTrading({getSession:()=>session,members,sendTo});
 let sent = { key: '', at: 0, seq: 0 };
 let appearanceCheckedAt = 0;
 let appearanceKey = '';
@@ -93,6 +95,7 @@ function validatorFor(role) {
       const { t, s, biome, x, y, dir, k, f, health, maximum,title,titlePosition,pet,petX } = msg;
       return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,title,titlePosition,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,title,titlePosition,pet,petX } };
     }
+    if(msg.t==='trade')return trading.validate(msg,role)?{ok:true,data:msg}:bad('bad trade');
     if(msg.t==='damage-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&['red','purple','normal'].includes(msg.tint)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad damage splat');
     if(msg.t==='heal-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad healing splat');
     if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
@@ -188,6 +191,7 @@ function start(s, name) {
   });
   s.on('peer-left', ({ peerId, reason }) => {
     const m = members.get(peerId);
+    trading.peerLeft(peerId);
     members.delete(peerId);
     if (s.isHost) {if(raidKey(hostDestination)&&raidPartyIds.has(peerId))abortRaidParty('A party member disconnected — raid reset.');else{setPeerArena(peerId,'');closeEmptyArena();}}
     broadcast('reliable', rosterMessage());
@@ -195,6 +199,7 @@ function start(s, name) {
     if (m) setStatus(m.name + (reason === 'left' ? ' left the party.' : ' lost connection.'));
   });
   s.on('closed', ({ reason }) => {
+    trading.reset();
     session = null;
     resetArena();
     if(isRaidArea())raidLeave('Party disconnected — raid reset.');else if(currentArena())originalSpawn();
@@ -223,6 +228,7 @@ function rosterMessage() {
 
 /** @param {string} from @param {any} msg */
 function onHostMessage(from, msg) {
+  if(msg.t==='trade'){trading.host(from,msg);return;}
   if(msg.t==='damage-splat'){if(!members.has(from))return;const relay={...msg,from};showRemoteDamage(relay);for(const id of session.peers())if(id!==from)sendTo(id,'reliable',relay);return;}
   if(msg.t==='heal-splat'){const sample=members.get(from)?.samples.at(-1);if(!sample||sample.biome!==msg.biome)return;const relay={...msg,from};showRemoteHeal(relay);for(const id of session.peers())if(id!==from)sendTo(id,'reliable',relay);return;}
   if(msg.t.startsWith('arena-')){if(members.has(from))hostArena(from,msg);return;}
@@ -248,6 +254,7 @@ function onHostMessage(from, msg) {
 
 /** @param {any} msg */
 function onGuestMessage(msg) {
+  if(msg.t==='trade'){trading.receive(msg);return;}
   const s = /** @type {import('./netcode/index.js').Session} */ (session);
   if(msg.t==='damage-splat'){showRemoteDamage(msg);return;}
   if(msg.t==='heal-splat'){showRemoteHeal(msg);return;}
@@ -393,6 +400,7 @@ function drawPartyHUD(){
   });g.restore();
 }
 window.slayerParty = {
+  cancelTrade(){trading.cancel();},
   drawPartyHUD,
   raidOwner(){return !session||owns();},
   raidReady(){return !session||raidPartyReady();},
@@ -417,6 +425,7 @@ window.slayerParty = {
   frame(k, f) {
     if (!session) return;
     const now = performance.now();
+    trading.tick();
     arenaFrame(now);
     sendState(k, f, now);
     syncAppearance(now);
