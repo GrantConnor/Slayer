@@ -729,7 +729,7 @@ updateEnemies=function(dt){
 
 };
 function sharedDamage(e,amount,source,tint,kind='normal'){
-  acquireRetaliation(e);const actual=Math.min(hp,Math.max(0,amount));if(!actual)return;
+  acquireRetaliation(e);if(deathEssenceActive())return;const actual=Math.min(hp,Math.max(0,amount));if(!actual)return;
   ccDamage(e,kind);hp=loggedHP(hp-actual,source,e,{sharedSnapshot:received});
   splats.push({x,y:floor-155-y,t:clock,text:actual,color:'#fff',tint});
   if(!hp)trigger('Player Death');saveProgress();
