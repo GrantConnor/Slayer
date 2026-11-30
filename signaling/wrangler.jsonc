@@ -7,8 +7,17 @@
   // Clients reach the Worker at its workers.dev URL. Per-version preview URLs are not used.
   "workers_dev": true,
   "preview_urls": false,
-  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
-  "exports": { "Room": { "type": "durable-object", "storage": "sqlite" } },
+  // PARTY: protocol v2, the room is the game server. ROOM: protocol v1 WebRTC signaling, kept for released clients.
+  "durable_objects": {
+    "bindings": [
+      { "name": "PARTY", "class_name": "Party" },
+      { "name": "ROOM", "class_name": "Room" }
+    ]
+  },
+  "exports": {
+    "Party": { "type": "durable-object", "storage": "sqlite" },
+    "Room": { "type": "durable-object", "storage": "sqlite" }
+  },
   // TURN relay host. Its static credential lives in the TURN_USERNAME / TURN_CREDENTIAL secrets.
   // If any of the three is empty, rooms hand out STUN only and report turnAvailable: false.
   "vars": { "TURN_HOST": "global.relay.metered.ca" },
