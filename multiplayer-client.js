@@ -754,9 +754,9 @@ function sharedHazards(e){
     if(a.phase===3){const prison=personalIceKey(e);if(!localPrisons.has(prison)){localPrisons.set(prison,0);iceUntil=a.ends;y=vy=0;act='';stopHeldAttack();keys.clear();}if(personalIceCount(e)>=5)iceUntil=0;}
   }
   const eruption=e.eruption;
-  if(eruption?.mpAttack&&clock>=eruption.at&&clock<eruption.at+.9&&eruption.sites.some(v=>Math.abs(v-x)<=JAD_RADIUS)&&claimOnce(e.mpId+'|'+eruption.mpAttack))sharedDamage(e,boonDamage(resolveIncomingDamage(Math.max(1,Math.round(e.damage*5*(clock<(e.weakenUntil||0)?.7:1))),e,'hazard')),'Jad eruption');
+  if(eruption?.mpAttack&&clock>=eruption.at&&clock<eruption.at+.9&&eruption.sites.some(v=>Math.abs(v-x)<=JAD_RADIUS)&&claimOnce(e.mpId+'|'+eruption.mpAttack))sharedDamage(e,boonDamage(resolveIncomingDamage(Math.max(1,Math.round(bossSpecialBase(e)*5*(clock<(e.weakenUntil||0)?.7:1))),e,'hazard')),'Jad eruption');
   const combo=e.toragCombo;
-  if(combo?.mpAttack){for(let j=0;j<5&&hp>0;j++)if(clock>=combo.at+j*.25&&claimOnce(e.mpId+'|'+combo.mpAttack+'|'+j)&&Math.abs(e.x-x)<=minCombatDistance(e)+18){const r=enemyAttackRoll(e,e.damage*1.25*(clock<(e.weakenUntil||0)?.7:1));sharedDamage(e,boonDamage(resolveIncomingDamage(r.damage,e)),'Torag combo');}}
+  if(combo?.mpAttack){for(let j=0;j<5&&hp>0;j++)if(clock>=combo.at+j*.25&&claimOnce(e.mpId+'|'+combo.mpAttack+'|'+j)&&Math.abs(e.x-x)<=minCombatDistance(e)+18){const r=enemyAttackRoll(e,bossSpecialBase(e)*1.25*(clock<(e.weakenUntil||0)?.7:1));sharedDamage(e,boonDamage(resolveIncomingDamage(r.damage,e)),'Torag combo');}}
   for(const w of e.qbdWalls||[]){if(!w.mpAttack)continue;const id=e.mpId+'|'+w.mpAttack,old=hazardContacts.get(id)??w.x;hazardContacts.set(id,w.x);const d=qbdFireWallDamage(qbdWallDamageAt(old,w.x,x,floor-y,qbdWallGeometry(floor)));if(d&&claimOnce(id))sharedDamage(e,boonDamage(d),'Queen Black Dragon fire wall');}
   for(const b of e.lavaBalls||[]){if(!b.mpAttack)continue;const id=e.mpId+'|'+b.mpAttack,old=hazardContacts.get(id)||{contact:false,at:-Infinity};const px=Math.max(x-25,Math.min(x+25,b.x)),py=Math.max(floor-y-145,Math.min(floor-y,b.y)),touch=(b.x-px)**2+(b.y-py)**2<=WYRM_LAVA_RADIUS**2;if(touch&&!old.contact&&clock>=old.at+1){old.at=clock;sharedDamage(e,resolveIncomingDamage(250,e,'hazard'),'Wildy Wyrm lava ball');}old.contact=touch;hazardContacts.set(id,old);}
 }
