@@ -738,7 +738,7 @@ function publishWorld(now,force=false){
   if(new TextEncoder().encode(JSON.stringify(msg)).length<15500)sendArena(msg);
 }
 spawnEnemy=function(){if(session&&currentArena())return;return originalSpawn();};
-resolvePlayerCollision=function(){if(session&&deathLocked&&currentArena()){x=Math.min(x,safeX-1);return;}if(follows()){x=qbdPlayerBoundary(x);return;}return originalCollision();};
+resolvePlayerCollision=function(){if(session&&deathLocked&&currentArena()){x=Math.min(x,safeX-1);return;}if(follows()){x=treeSentinelBoundary(qbdPlayerBoundary(x));return;}return originalCollision();};
 updateEnemies=function(dt){
   if(session&&deathLocked&&currentArena())return;
   if(session&&isRaidArea()&&!raidPartyReady())return;
