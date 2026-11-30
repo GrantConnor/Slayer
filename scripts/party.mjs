@@ -4,9 +4,9 @@
 //   npm run party                  windows stay open for hand testing
 //                                  keys: r = reload every window and re-form the party, q = quit
 //   npm run test:party             3 players: checks the party forms, position updates flow,
-//                                  the host opens an instance from the Nexus portal, the guests
+//                                  the leader opens an instance from the Nexus portal, the others
 //                                  join it and everyone's hits land, then the
-//                                  host leaving ends it for everyone; exits 0 or 1
+//                                  leader leaves and the others carry on under a new leader; exits 0 or 1
 //
 // Options: --players N (2-4; default 2, test:party uses 3)
 //          --remote   use the deployed signaling Worker instead of a local `wrangler dev`
@@ -204,7 +204,7 @@ async function waitFor(p, what, expr, timeoutMs = STEP_TIMEOUT_MS) {
   }
   throw Error(`${p.label}: ${what} (game says: "${await gameSays(p)}")`);
 }
-const gameSays = p => p.cdp.evaluate(`[clock < noticeUntil ? notice : '', portalWindow.hidden ? '' : portalStatus.textContent, document.getElementById('partyStatus').textContent].filter(Boolean).join(' | ')`);
+const gameSays = p => p.cdp.evaluate(`[clock < noticeUntil ? notice : '', portalWindow.hidden ? '' : portalStatus.textContent, document.getElementById('partyStatus').textContent, '[biome ' + currentBiome + ' x ' + Math.round(x) + ' y ' + Math.round(y) + ' act ' + act + ' nearPortal ' + nearPortal() + ' focus ' + (document.activeElement?.id || document.activeElement?.tagName) + ' open ' + [...document.querySelectorAll('body > div[id], body > section[id]')].filter(el => !el.hidden && getComputedStyle(el).display !== 'none' && el.offsetWidth > 200 && el.offsetHeight > 150).map(el => el.id).join(',') + ' role ' + window.slayerParty?.diagnostics?.().role + ']'].filter(Boolean).join(' | ')`);
 
 // Holds A or D until the player stands within `rangeExpr` of the world x that `targetExpr` gives.
 async function walkTo(p, what, targetExpr, rangeExpr, timeoutMs = STEP_TIMEOUT_MS) {
@@ -340,16 +340,20 @@ async function fightAt(p, spot) {
   }
 }
 
-// 1. Each player alone steps into the aggro zone for 15 s, then back to the safe zone.
+// 1. Each player alone steps into the aggro zone for 15 s, then back to the safe zone; the
+//    goblins must attack them (not just the encounter owner).
 // 2. All three at once, spread out, for 15 s. Every player must have damage credited in both.
 async function fight() {
   const safeX = await players[0].cdp.evaluate('safeX');
   for (const p of players) {
     const before = await credited();
+    const attacked = await p.cdp.evaluate('window.slayerParty.attacksOnMe()');
     await fightAt(p, safeX + 60);
     await walkTo(p, 'back into the safe zone', String(safeX - 80), '15');
     const after = await credited();
     if (!((after[p.name] || 0) > (before[p.name] || 0))) throw Error(`${p.label}: no damage credited in 15 s alone (game says: "${await gameSays(p)}")`);
+    // Aggro: with everyone else in the safe zone, the goblins must come for this player.
+    if (!(await p.cdp.evaluate('window.slayerParty.attacksOnMe()') > attacked)) throw Error(`${p.label}: no goblin attacked them in 15 s alone`);
   }
   const solo = await credited();
   await Promise.all(players.map((p, i) => fightAt(p, safeX + 60 + i * 150)));
@@ -359,11 +363,21 @@ async function fight() {
   return together;
 }
 
-async function checkHostLeaves() {
-  const [host, ...guests] = players;
-  await clickElement(host, `document.getElementById('partyLeave')`, 'Leave button');
-  await until(host, 'host did not leave', s => !s.online && s.status === 'You left the party.', 5_000);
-  await Promise.all(guests.map(g => until(g, 'guest was not told the party ended', s => !s.online && s.status === 'The host left — party ended.', 5_000)));
+// The leader leaving passes leadership to the earliest-joined member: the party and the instance
+// carry on, and someone left in the instance takes over moving its monsters.
+async function checkLeaderLeaves() {
+  const [leader, ...rest] = players;
+  await clickElement(leader, `document.getElementById('partyLeave')`, 'Leave button');
+  await until(leader, 'leader did not leave', s => !s.online && s.status === 'You left the party.', 5_000);
+  await Promise.all(rest.map(p => until(p, 'was not told who leads now', s => s.online && s.members === rest.length && /^(You are|.+ is) now the party leader\.$/.test(s.status), 5_000)));
+  const end = Date.now() + 5_000;
+  let diag = [];
+  while (Date.now() < end) {
+    diag = await Promise.all(rest.map(p => p.cdp.evaluate('window.slayerParty.diagnostics()')));
+    if (diag.filter(d => d.role === 'leader').length === 1 && diag.filter(d => d.owner === 'local').length === 1) return;
+    await sleep(100);
+  }
+  throw Error(`after the leader left, want exactly one new leader and one monster owner, got ${JSON.stringify(rest.map((p, i) => ({player: p.label, role: diag[i]?.role, owner: diag[i]?.owner})))}`);
 }
 
 // ---------- run ----------
@@ -382,7 +396,7 @@ async function shutdown(code) {
     console.error(`PARTY TEST FAILED (${secs} s), ${failures.length} problem(s):\n` + failures.map(f => '  ' + f).join('\n'));
     process.exit(1);
   }
-  console.log(`Party test passed (${secs} s): ${count} players formed a party, saw each other move, entered the host's ${INSTANCE.target} instance and all landed hits (credited damage: ${Object.entries(fightDamage).map(([n, d]) => `${n} ${d}`).join(', ')}), and the host leaving ended it for everyone.`);
+  console.log(`Party test passed (${secs} s): ${count} players formed a party, saw each other move, entered the host's ${INSTANCE.target} instance and all landed hits (credited damage: ${Object.entries(fightDamage).map(([n, d]) => `${n} ${d}`).join(', ')}), and the leader leaving passed leadership and the instance on.`);
   process.exit(0);
 }
 
@@ -424,7 +438,7 @@ try {
   if (opts.check) {
     await checkPositions();
     fightDamage = await checkInstance();
-    await checkHostLeaves();
+    await checkLeaderLeaves();
   } else {
     console.log(`Party ready: code ${code}, ${count} players, formed in ${(ms / 1000).toFixed(1)} s (${((Date.now() - started) / 1000).toFixed(1)} s from start).`);
     console.log(process.stdin.isTTY ? 'Keys: r = reload all windows and re-form the party, q = quit.' : 'Stop with Ctrl+C.');
