@@ -3,10 +3,12 @@
 //
 //   npm run party                  windows stay open for hand testing
 //                                  keys: r = reload every window and re-form the party, q = quit
-//   npm run test:party             checks the party forms, position updates flow and the
+//   npm run test:party             3 players: checks the party forms, position updates flow,
+//                                  the host opens an instance from the Nexus portal, the guests
+//                                  join it and everyone's hits land, then the
 //                                  host leaving ends it for everyone; exits 0 or 1
 //
-// Options: --players N (2-4, default 2)
+// Options: --players N (2-4; default 2, test:party uses 3)
 //          --remote   use the deployed signaling Worker instead of a local `wrangler dev`
 //          --fresh    new characters instead of copies of your real save
 //
@@ -112,7 +114,8 @@ async function startPlayer(i) {
   prepareProfile(profile, name);
   const game = launchGame(profile, {
     keep: true,
-    env: {SLAYER_SIGNALING_URL: signaling.url},
+    // Windows tile on the main monitor: side by side, or 2x2 for three or four players.
+    env: {SLAYER_SIGNALING_URL: signaling.url, SLAYER_TILE: `${i + 1}/${count}`},
     onExit: code => {
       if (shuttingDown) return;
       if (opts.check) fail(label, `game exited (code ${code})`);
@@ -129,6 +132,8 @@ async function startPlayer(i) {
   });
   cdp.on('Inspector.targetCrashed', () => fail(label, 'renderer crashed'));
   await Promise.all([cdp.send('Runtime.enable'), cdp.send('Page.enable'), cdp.send('Inspector.enable')]);
+  // Every window behaves as if it had keyboard focus, so held keys are not dropped when another window is focused.
+  await cdp.send('Emulation.setFocusEmulationEnabled', {enabled: true});
   const player = {label, name, game, cdp};
   players.push(player);
   return player;
@@ -140,7 +145,10 @@ async function boot(p) {
   if (!state.ready) throw Error(`${p.label} not ready after ${BOOT_TIMEOUT_MS / 1000} s`);
   // A fresh character asks for a name first; answer it like a player would.
   if (await p.cdp.evaluate('playerNamePromptOpen')) {
-    await p.cdp.evaluate(`(() => { const f = document.querySelector('form[role=dialog]'); f.querySelector('input').value = ${JSON.stringify(p.name)}; f.requestSubmit(); })()`);
+    await clickElement(p, `document.querySelector('form[role=dialog] input')`, 'name box');
+    await p.cdp.send('Input.insertText', {text: p.name});
+    await press(p, 'Enter');
+    await waitFor(p, 'name prompt did not close', '!playerNamePromptOpen');
   }
   // A fresh character has no save to start muted from; mute it now (saved, so reloads stay quiet).
   await p.cdp.evaluate('if (musicVolume !== 0) { setMusicVolume(0); saveProgress(); }');
@@ -152,18 +160,73 @@ async function boot(p) {
   }
 }
 
-// Side by side for two players, a 2x2 grid for three or four.
-async function tile() {
-  const [w, h, left, top] = await players[0].cdp.evaluate('[screen.availWidth, screen.availHeight, screen.availLeft, screen.availTop]');
-  const cols = 2, rows = players.length > 2 ? 2 : 1;
-  await Promise.all(players.map(async (p, i) => {
-    const {windowId} = await p.cdp.send('Browser.getWindowForTarget');
-    await p.cdp.send('Browser.setWindowBounds', {windowId, bounds: {windowState: 'normal'}});
-    await p.cdp.send('Browser.setWindowBounds', {windowId, bounds: {
-      left: left + (i % cols) * Math.floor(w / cols), top: top + Math.floor(i / cols) * Math.floor(h / rows),
-      width: Math.floor(w / cols), height: Math.floor(h / rows),
-    }});
-  }));
+// ---------- real input: everything a player does goes through Input.* events ----------
+
+// Reading game state is fine (to wait and to assert); changing it is not. A bug in the
+// portal, the party panel or targeting must fail the test, not be stepped around.
+
+const KEYS = {KeyA: ['a', 65], KeyD: ['d', 68], KeyE: ['e', 69], Escape: ['Escape', 27], Enter: ['Enter', 13, '\r']};
+async function key(p, type, code) {
+  const [k, vk, text] = KEYS[code];
+  const down = type === 'down';
+  await p.cdp.send('Input.dispatchKeyEvent', {type: down ? (text ? 'keyDown' : 'rawKeyDown') : 'keyUp', code, key: k, windowsVirtualKeyCode: vk, ...(down && text ? {text} : {})});
+}
+async function press(p, code) { await key(p, 'down', code); await key(p, 'up', code); }
+
+async function clickAt(p, x, y) {
+  await p.cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  await p.cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1});
+  await p.cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1});
+}
+
+// Clicks the middle of an element, as long as it is on screen and nothing covers it.
+async function clickElement(p, expr, what) {
+  const at = await p.cdp.evaluate(`(() => {
+    const el = ${expr};
+    if (!el) return 'missing';
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return 'not visible';
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return 'off screen';
+    const top = document.elementFromPoint(x, y);
+    if (top !== el && !el.contains(top)) return 'covered by ' + (top?.id || top?.tagName);
+    return [x, y];
+  })()`);
+  if (!Array.isArray(at)) throw Error(`${p.label}: cannot click the ${what}: ${at}`);
+  await clickAt(p, at[0], at[1]);
+}
+
+async function waitFor(p, what, expr, timeoutMs = STEP_TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    if (await p.cdp.evaluate(expr) === true) return;
+    await sleep(100);
+  }
+  throw Error(`${p.label}: ${what} (game says: "${await gameSays(p)}")`);
+}
+const gameSays = p => p.cdp.evaluate(`[clock < noticeUntil ? notice : '', portalWindow.hidden ? '' : portalStatus.textContent, document.getElementById('partyStatus').textContent].filter(Boolean).join(' | ')`);
+
+// Holds A or D until the player stands within `rangeExpr` of the world x that `targetExpr` gives.
+async function walkTo(p, what, targetExpr, rangeExpr, timeoutMs = STEP_TIMEOUT_MS) {
+  const end = Date.now() + timeoutMs;
+  let held = null;
+  try {
+    while (Date.now() < end) {
+      const s = await p.cdp.evaluate(`(() => { const t = ${targetExpr}; return t === null ? null : {x, t, r: ${rangeExpr}}; })()`);
+      if (s === null) throw Error(`${p.label}: nothing to walk to (${what})`);
+      if (Math.abs(s.t - s.x) <= s.r) return;
+      const want = s.t > s.x ? 'KeyD' : 'KeyA';
+      if (held !== want) {
+        if (held) await key(p, 'up', held);
+        await key(p, 'down', want);
+        held = want;
+      }
+      await sleep(30);
+    }
+    throw Error(`${p.label}: could not walk to ${what} (game says: "${await gameSays(p)}")`);
+  } finally {
+    if (held) await key(p, 'up', held);
+  }
 }
 
 // ---------- the party, driven through the Party panel ----------
@@ -189,10 +252,12 @@ async function until(p, what, test, timeoutMs = STEP_TIMEOUT_MS) {
 async function formParty() {
   const started = Date.now();
   const [host, ...guests] = players;
-  await host.cdp.evaluate(`document.getElementById('partyHost').click()`);
+  await clickElement(host, `document.getElementById('partyHost')`, 'Host button');
   const {code} = await until(host, 'party was not created', s => s.online && /^[A-Z0-9]{6}$/.test(s.code));
   await Promise.all(guests.map(async g => {
-    await g.cdp.evaluate(`(() => { document.getElementById('partyCodeInput').value = ${JSON.stringify(code)}; document.getElementById('partyJoin').click(); })()`);
+    await clickElement(g, `document.getElementById('partyCodeInput')`, 'room code box');
+    await g.cdp.send('Input.insertText', {text: code});
+    await clickElement(g, `document.getElementById('partyJoin')`, 'Join button');
     await until(g, 'could not join', s => s.online);
   }));
   await Promise.all(players.map(p => until(p, `roster never showed all ${players.length} players`, s => s.members === players.length)));
@@ -214,9 +279,89 @@ async function checkPositions() {
   }));
 }
 
+// The host walks to the Nexus portal, presses E and picks the hunt in the portal menu, which
+// turns the room into an instance. The guests walk to the portal and press E to join it.
+// Then the players fight the goblins (see fight()).
+const INSTANCE = {biome: 1, target: 'Goblin'}; // level 1: any character can enter
+const inInstance = `currentBiome === ${INSTANCE.biome} && huntTarget === ${JSON.stringify(INSTANCE.target)}`;
+
+async function enterPortal(p) {
+  await walkTo(p, 'the Nexus portal', 'HUB_PORTAL_X', '40');
+  await press(p, 'KeyE');
+}
+
+async function checkInstance() {
+  const [host, ...guests] = players;
+  await enterPortal(host);
+  await waitFor(host, 'E at the portal did not open the portal menu', '!portalWindow.hidden');
+  await clickElement(host, `portalGrid.children[${INSTANCE.biome - 1}]`, 'biome tile');
+  await waitFor(host, 'the biome tile did not open its hunt list', '!portalConfirm.hidden');
+  const tile = `[...document.querySelectorAll('#portalHunt .monsterTile')].find(b => b.querySelector('strong')?.textContent === ${JSON.stringify(INSTANCE.target)})`;
+  // The destination's artwork loads on demand; until then the menu says so and the player clicks again.
+  const end = Date.now() + STEP_TIMEOUT_MS;
+  while (!(await host.cdp.evaluate(inInstance))) {
+    if (Date.now() > end) throw Error(`${host.label}: picking ${INSTANCE.target} in the portal did not start the hunt (game says: "${await gameSays(host)}")`);
+    if (await host.cdp.evaluate('!portalWindow.hidden')) await clickElement(host, tile, `${INSTANCE.target} tile`);
+    await sleep(300);
+  }
+  await Promise.all(guests.map(async g => {
+    const end = Date.now() + STEP_TIMEOUT_MS;
+    while (!(await g.cdp.evaluate(inInstance))) {
+      if (Date.now() > end) throw Error(`${g.label}: E at the portal did not join the host's instance (game says: "${await gameSays(g)}")`);
+      await enterPortal(g); // says "Waiting for the party host…" until the host's destination arrives
+      await sleep(400);
+    }
+  }));
+  return fight();
+}
+
+// Goblins notice a player who steps into their aggro zone and walk up to them; clicking a goblin
+// in reach attacks it (clicking does not walk the player over). Damage counts once the
+// encounter's owner has credited it, so a guest's hit counts only if it reached the owner.
+const FIGHT_MS = 15_000;
+
+async function credited() {
+  const all = {};
+  for (const p of players) for (const [name, d] of Object.entries(await p.cdp.evaluate('window.slayerParty.arenaCredit()'))) all[name] = (all[name] || 0) + d;
+  return all;
+}
+
+// Stands at world x `spot` for FIGHT_MS, clicking whichever goblin is in reach.
+async function fightAt(p, spot) {
+  await walkTo(p, 'the aggro zone', String(spot), '15');
+  const inReach = `enemies.filter(e => e.hp > 0 && Math.abs(e.x - x) <= targetRange(e)).sort((a, b) => Math.abs(a.x - x) - Math.abs(b.x - x))[0]`;
+  const end = Date.now() + FIGHT_MS;
+  while (Date.now() < end) {
+    if (await p.cdp.evaluate('!lootWindow.hidden')) { await press(p, 'Escape'); continue; }
+    // A click picks the goblin nearest the click's x position on the canvas.
+    const at = await p.cdp.evaluate(`(() => { const t = ${inReach}; if (!t) return null; const r = c.getBoundingClientRect(); return [r.left + t.x * r.width / WORLD_WIDTH, r.top + (floor - 60) * r.height / WORLD_HEIGHT]; })()`);
+    if (at) await clickAt(p, at[0], at[1]);
+    await sleep(250);
+  }
+}
+
+// 1. Each player alone steps into the aggro zone for 15 s, then back to the safe zone.
+// 2. All three at once, spread out, for 15 s. Every player must have damage credited in both.
+async function fight() {
+  const safeX = await players[0].cdp.evaluate('safeX');
+  for (const p of players) {
+    const before = await credited();
+    await fightAt(p, safeX + 60);
+    await walkTo(p, 'back into the safe zone', String(safeX - 80), '15');
+    const after = await credited();
+    if (!((after[p.name] || 0) > (before[p.name] || 0))) throw Error(`${p.label}: no damage credited in 15 s alone (game says: "${await gameSays(p)}")`);
+  }
+  const solo = await credited();
+  await Promise.all(players.map((p, i) => fightAt(p, safeX + 60 + i * 150)));
+  const together = await credited();
+  const idle = players.filter(p => !((together[p.name] || 0) > (solo[p.name] || 0)));
+  if (idle.length) throw Error(`no damage credited for ${idle.map(p => p.label).join(', ')} in 15 s together: ${JSON.stringify(together)}`);
+  return together;
+}
+
 async function checkHostLeaves() {
   const [host, ...guests] = players;
-  await host.cdp.evaluate(`document.getElementById('partyLeave').click()`);
+  await clickElement(host, `document.getElementById('partyLeave')`, 'Leave button');
   await until(host, 'host did not leave', s => !s.online && s.status === 'You left the party.', 5_000);
   await Promise.all(guests.map(g => until(g, 'guest was not told the party ended', s => !s.online && s.status === 'The host left — party ended.', 5_000)));
 }
@@ -237,7 +382,7 @@ async function shutdown(code) {
     console.error(`PARTY TEST FAILED (${secs} s), ${failures.length} problem(s):\n` + failures.map(f => '  ' + f).join('\n'));
     process.exit(1);
   }
-  console.log(`Party test passed (${secs} s): ${count} players formed a party, saw each other move, and the host leaving ended it for everyone.`);
+  console.log(`Party test passed (${secs} s): ${count} players formed a party, saw each other move, entered the host's ${INSTANCE.target} instance and all landed hits (credited damage: ${Object.entries(fightDamage).map(([n, d]) => `${n} ${d}`).join(', ')}), and the host leaving ended it for everyone.`);
   process.exit(0);
 }
 
@@ -268,16 +413,17 @@ function listenForKeys() {
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => shutdown(0));
 const started = Date.now();
+let fightDamage = {};
 try {
   signaling = await startSignaling();
   console.log(`Signaling: ${signaling.url}${opts.remote ? ' (deployed)' : ' (local wrangler dev)'}`);
   await Promise.all(Array.from({length: count}, (_, i) => startPlayer(i)));
   players.sort((a, b) => a.label.localeCompare(b.label));
   await Promise.all(players.map(boot));
-  if (!opts.check) await tile();
   const {code, ms} = await formParty();
   if (opts.check) {
     await checkPositions();
+    fightDamage = await checkInstance();
     await checkHostLeaves();
   } else {
     console.log(`Party ready: code ${code}, ${count} players, formed in ${(ms / 1000).toFixed(1)} s (${((Date.now() - started) / 1000).toFixed(1)} s from start).`);

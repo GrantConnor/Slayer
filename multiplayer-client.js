@@ -375,7 +375,9 @@ const farmingSeen=new Map(),partyFarming=new Map();
 function resetPartyFarming(){farmingSeen.clear();partyFarming.clear();}
 function observeFarmingDamage(e){if(!currentBiome||bossMeta[huntTarget]||e.boss||!e.farmingId)return;const seen=farmingSeen.get(e.farmingId)||{};for(const [id,total] of Object.entries(e.mpDamage||{})){if(!Number.isFinite(total)||total<=0)continue;const delta=Math.max(0,total-(seen[id]||0));if(!delta)continue;seen[id]=total;const stats=partyFarming.get(id)||{damage:0,started:clock};stats.damage+=delta;partyFarming.set(id,stats);if(id===session?.you)recordFarmingDamage(delta);}farmingSeen.set(e.farmingId,seen);}
 function selectBossTarget(e,inRange){const ranged=isRangedBoss(e),candidates=[];for(const [id,member] of members){const self=id===session.you,s=self?{x,y,health:hp,biome:currentBiome}:member.samples.at(-1);if(!s||s.health<=0||s.biome!==currentBiome||s.x<=safeX||(!self&&performance.now()-s.at>2000)||(inRange&&!ranged&&Math.abs(s.x-e.x)>enemyAttackRange(e,18)))continue;const distance=Math.abs(s.x-e.x),front=(s.x-e.x)*(e.face||1)>=0;candidates.push({id,x:s.x,y:s.y,score:e.mpThreat?.[id]||0,distance,front});}candidates.sort((a,b)=>ranged?(Number(b.front)-Number(a.front)||a.distance-b.distance||a.id.localeCompare(b.id)):(b.score-a.score||a.distance-b.distance||a.id.localeCompare(b.id)));return candidates[0]||null;}
-function creditBossDamage(e,id,amount,reportedDefence){if(amount<=0)return;if(!e.boss&&bossMeta[huntTarget])return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;const threat=e.mpThreat??={};const appearance=members.get(id)?.appearance;const eq=id===session.you?equipmentSlots:appearance?.equipment||appearance?.eq||appearance||{};if(!isRangedBoss(e)&&(e.boss||e.raidBoss))threat[id]=(threat[id]||0)+amount*threatMultiplier(eq,id===session.you?totals(e)[1]:reportedDefence??members.get(id)?.samples.at(-1)?.defence??10);e.fightStarted??=clock;if(!e.boss){e.farmingId??=crypto.randomUUID();observeFarmingDamage(e);}}
+// Damage this window credited, as the encounter's owner, per player in the current arena (read by scripts/party.mjs).
+const arenaCredit=new Map();
+function creditBossDamage(e,id,amount,reportedDefence){if(amount<=0)return;arenaCredit.set(id,(arenaCredit.get(id)||0)+amount);if(!e.boss&&bossMeta[huntTarget])return;const ledger=e.mpDamage??={};ledger[id]=(ledger[id]||0)+amount;const threat=e.mpThreat??={};const appearance=members.get(id)?.appearance;const eq=id===session.you?equipmentSlots:appearance?.equipment||appearance?.eq||appearance||{};if(!isRangedBoss(e)&&(e.boss||e.raidBoss))threat[id]=(threat[id]||0)+amount*threatMultiplier(eq,id===session.you?totals(e)[1]:reportedDefence??members.get(id)?.samples.at(-1)?.defence??10);e.fightStarted??=clock;if(!e.boss){e.farmingId??=crypto.randomUUID();observeFarmingDamage(e);}}
 function logFightDamage(e){if(!e.boss||!claimOnce('fight-log|'+e.mpId))return;const ledger=e.mpDamage||{};const ids=new Set([...Object.keys(ledger),session.you,...[...members].filter(([id,m])=>id!==session.you&&m.samples.at(-1)?.biome===currentBiome).map(([id])=>id)]);for(const id of ids){const name=members.get(id)?.name;if(id===session.you)sessionLog('You did '+(ledger[id]||0).toLocaleString()+' damage this fight');else if(name)sessionLog(name+' did '+(ledger[id]||0).toLocaleString()+' damage this fight');}}
 function drawPartyHUD(){
   if(!session||!members.size)return;
@@ -407,6 +409,7 @@ window.slayerParty = {
   drawPartyHUD,
   inParty(){return !!session;},
   // Names of party members whose position updates have reached this window (used by scripts/party.mjs).
+  arenaCredit(){return Object.fromEntries([...arenaCredit].map(([id,d])=>[members.get(id)?.name??id,d]));},
   remoteSeen(){return [...members].filter(([id,m])=>id!==session?.you&&m.samples.length>0).map(([,m])=>m.name);},
   raidPresence(){if(!session)return 'Players present: 1/1';const ids=session.isHost?[...raidPartyIds].filter(id=>arenaMembers.get(id)===currentArena()):raidState?.presentIds||[];return 'Players present: '+ids.length+'/'+(session.isHost?raidPartyIds.size:members.size);},
   raidOwner(){return !session||owns();},
@@ -483,7 +486,7 @@ function rebase(e,offset){
   }}walk(e);return e;
 }
 function resetArena(){
-  arenaMembers.clear();arenaRooms.clear();participants.clear();rewarded.clear();hitTimes.clear();seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
+  arenaMembers.clear();arenaRooms.clear();participants.clear();arenaCredit.clear();rewarded.clear();hitTimes.clear();seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
   raidPartyIds.clear();raidPreparing=false;raidLobby.hidden=true;window.slayerRaidLobbyOpen=false;raidLobbySignature='';arenaKey=owner=epoch=hostDestination='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;joiningHostPortal=false;deathLocked=false;
 }
 function deliver(id,msg){if(id===session.you)receiveArena(msg);else sendTo(id,'reliable',msg);}
@@ -725,7 +728,7 @@ function arenaFrame(now){
   if(key&&key!==hostDestination&&!session.isHost){if(raidKey(key)&&raidKey(hostDestination))return;returnGuestToHub();return;}
   if(key!==arenaKey){
     seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
-    arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;
+    arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;arenaCredit.clear();
     participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
     if(key){enemies=[];enemy=null;}
     sendArena({t:'arena-enter',key});

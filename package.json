@@ -10,7 +10,7 @@
     "perf": "node scripts/perf.mjs",
     "perf:walk": "node scripts/startup-walk.mjs",
     "party": "node scripts/party.mjs",
-    "test:party": "node scripts/party.mjs --check"
+    "test:party": "node scripts/party.mjs --check --players 3"
   },
   "devDependencies": {
     "electron": "39.2.7",
