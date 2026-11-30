@@ -448,7 +448,7 @@ const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)&&(!isR
 let raidPartyIds=new Set();
 const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
 const follows=()=>!!session&&!!currentArena()&&!owns();
-const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'?undefined:v));
+const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'||k==='pbInvalid'?undefined:v));
 function validHitDebuffs(d){return d===undefined||!!d&&typeof d==='object'&&!Array.isArray(d)&&Object.keys(d).every(k=>['poison','stun','breakPower','breakDuration','weaken'].includes(k))&&int(d.poison,0,3)&&[0,3].includes(d.stun)&&[0,90].includes(d.weaken)&&[[0,0],[.3,90],[.4,90],[.5,90]].some(([power,duration])=>d.breakPower===power&&d.breakDuration===duration);}
 const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted']);
 function rebase(e,offset){
@@ -614,7 +614,7 @@ function receiveArena(msg){
     for(const wire of msg.enemies){
       if(!wire.mpId.startsWith('npc:'+epoch+':'))continue;
       const data=rebase(copy(wire),clock),e=old.get(data.mpId);observeFarmingDamage(data);
-      if(e){for(const k of Object.keys(e))if(k!=='ach'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
+      if(e){for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
       else fresh.push(data);
     }
     enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:null;}
@@ -636,8 +636,8 @@ function receiveArena(msg){
     if(deathLocked||hp<=0||!msg.eligible.includes(session.you)||rewarded.has(msg.enemy.mpId))return;
     rewarded.add(msg.enemy.mpId);
     if(rewarded.size>256)rewarded.delete(rewarded.values().next().value);
-    const e=rebase(copy(msg.enemy),clock),local=enemies.find(o=>o.mpId===e.mpId);
-    if(local?.ach)e.ach=local.ach;
+    const e=rebase(copy(msg.enemy),clock),local=enemies.find(o=>o.mpId===e.mpId);if(local&&Number.isSafeInteger(e.bossKillMs))local.bossKillMs=e.bossKillMs;
+    if(local?.ach)e.ach=local.ach;e.pbInvalid=!!local?.pbInvalid;
     e.killRecorded=false;e.hp=0;
     rewarding=true;try{originalKill(e);}finally{rewarding=false;}
   }
@@ -808,7 +808,7 @@ finishEnemyKill=function(target){
   if(rewarding||!session||!currentArena())return originalKill(target);
   if(!owns()||predicting||target.killRecorded)return;
   identify(target);if(localAttack)participate(target,session.you);
-  const eligible=[...(participants.get(target.mpId)||[])],wire=rebase(copy(target),-clock);logFightDamage(target);
+  if(target.boss&&Number.isFinite(target.fightStarted))target.bossKillMs=Math.max(1,Math.round((clock-target.fightStarted)*1000));const eligible=[...(participants.get(target.mpId)||[])],wire=rebase(copy(target),-clock);logFightDamage(target);
   if(eligible.includes(session.you)&&!deathLocked&&hp>0)originalKill(target);
   else{
     target.killRecorded=true;target.deadAt=clock;target.hitAt=target.smashAt=0;
