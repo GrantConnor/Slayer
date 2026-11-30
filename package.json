@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.10.97",
+  "version": "1.10.98",
   "main": "main.js",
   "private": true,
   "scripts": {
