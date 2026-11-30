@@ -361,7 +361,7 @@ function drawRemotes(now) {
 }
 
 function drawRemotePet(a,b,renderAt){
-  if(!a.pet)return;const rows=monsterFrames[a.pet];if(!rows)return;
+  if(!a.pet)return;const rows=useRows(monsterFrames[a.pet]);if(!rows)return;
   let px=a.petX;const moving=!!b&&b.pet===a.pet&&Math.abs(b.petX-a.petX)>1,face=moving?Math.sign(b.petX-a.petX):a.dir;
   if(moving&&b.at>a.at)px+=(b.petX-a.petX)*Math.max(0,Math.min(1,(renderAt-a.at)/(b.at-a.at)));
   const row=rows[moving?1:0]||rows[0],im=row[Math.floor(clock*(moving?9:4))%row.length];if(!im?.naturalWidth)return;
@@ -590,7 +590,7 @@ function receiveArena(msg){
       if(!msg.raidJoin){if(isRaidArea())raidLeave('Raid ended.');return;}
       const i=Number(msg.key.split('|')[0]),expected=msg.key,activeSession=session;
       if(currentArena()===expected)return;
-      void raidAssetsPromise.then(ok=>{if(session!==activeSession||hostDestination!==expected)return;if(!ok||slayerLevel<50||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(i,!isRaidArea()))arenaFrame(performance.now());});
+      void raidAssets().then(ok=>{if(session!==activeSession||hostDestination!==expected)return;if(!ok||slayerLevel<50||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(i,!isRaidArea()))arenaFrame(performance.now());});
       return;
     }
     if(isRaidArea()){raidLeave('Raid ended.');return;}
@@ -698,7 +698,7 @@ openPortal=function(){
   }
   keys.clear();
   if(!hostDestination){portalNotice('Waiting for the party host to start an instance.');return;}
-  if(raidKey(hostDestination)){if(!session.isHost&&raidPreparing&&currentBiome===0&&Number(hostDestination.split('|')[0])===7){const expected=hostDestination,activeSession=session;void raidAssetsPromise.then(ok=>{if(session!==activeSession||hostDestination!==expected||!raidPreparing||currentBiome!==0)return;if(!ok||slayerLevel<50||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(7,true))arenaFrame(performance.now());});return;}portalNotice('Raid already in progress. Wait for the next run.');return;}
+  if(raidKey(hostDestination)){if(!session.isHost&&raidPreparing&&currentBiome===0&&Number(hostDestination.split('|')[0])===7){const expected=hostDestination,activeSession=session;void raidAssets().then(ok=>{if(session!==activeSession||hostDestination!==expected||!raidPreparing||currentBiome!==0)return;if(!ok||slayerLevel<50||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(7,true))arenaFrame(performance.now());});return;}portalNotice('Raid already in progress. Wait for the next run.');return;}
   const split=hostDestination.indexOf('|'),biome=Number(hostDestination.slice(0,split)),name=hostDestination.slice(split+1);
   if(!huntEligible(name,biome)){portalNotice('You do not meet the requirements for the host’s hunt.');return;}
   if(!biomeArt[biome]?.complete||!biomeArt[biome]?.naturalWidth){portalNotice('Destination artwork is still loading. Try again.');return;}
