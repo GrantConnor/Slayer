@@ -29,6 +29,7 @@
       "Slayer.html",
       "multiplayer-client.js",
       "trading.js",
+      "player-rig.js",
       "netcode/index.js",
       "netcode/signaling-client.js",
       "netcode/peer.js",
