@@ -732,7 +732,7 @@ updateEnemies=function(dt){
   if(!ready||arenaKey!==currentArena())return;
   // Followers never run originalUpdate: only the owner schedules or moves NPCs.
   if(currentBiome!==6||hp<=0){shadowUntil=iceUntil=smokeUntil=0;}
-  if(clock<smokeUntil&&clock>=smokeTick&&hp>0){smokeTick+=2;const d=Math.min(hp,resolveIncomingDamage(Math.max(1,Math.round(maxHP()*.03)),null,'hazard'));achDamage();hp=loggedHP(hp-d,'Nex smoke damage over time',enemies.find(isNex)||null);splats.push({x,y:floor-155-y,t:clock,text:d,color:'#fff',tint:'purple'});if(!hp)trigger('Player Death');saveProgress();}
+  if(clock<smokeUntil&&clock>=smokeTick&&hp>0){smokeTick+=2;const d=Math.min(hp,resolveIncomingDamage(Math.max(1,Math.round(maxHP()*.03)),null,'hazard'));achDamage(true);hp=loggedHP(hp-d,'Nex smoke damage over time',enemies.find(isNex)||null);splats.push({x,y:floor-155-y,t:clock,text:d,color:'#fff',tint:'purple'});if(!hp)trigger('Player Death');saveProgress();}
   if(hp<=0||x<=safeX)return;
   for(const e of enemies){if(e.hp<=0||hp<=0)continue;if(e.boss&&(e.hp<e.max||e.nexSpecial||e.hitAt||Math.abs(e.x-x)<=enemyAttackRange(e,18)))achGear(e);sharedHazards(e);}
   resolvePlayerCollision();enemy=nearestEnemy();
