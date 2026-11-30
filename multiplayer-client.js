@@ -454,6 +454,7 @@ const validArena=k=>typeof k==='string'&&(k===''||(raidKey(k)&&k===Number(k.spli
 const isNpcId=id=>typeof id==='string'&&/^npc:[0-9a-f-]{36}:\d+$/.test(id);
 const validEnemy=e=>isObj(e)&&isNpcId(e.mpId)&&typeof e.name==='string'&&Object.hasOwn(monsterConfig,e.name)&&
   num(e.x,0,WORLD_WIDTH)&&num(e.home,0,WORLD_WIDTH)&&num(e.hp,0,10000000)&&num(e.max,1,10000000)&&e.hp<=e.max&&int(e.anim,0,7)&&(e.face===1||e.face===-1)&&num(e.level,0,1000);
+function validNexRewardSource(key,e,known){const expected=key.slice(key.indexOf('|')+1);if(!isNex(e)&&expected!=='Nex'&&expected!==NEX_HARD&&!(known&&isNex(known)))return true;return isNex(e)&&e.name===expected&&e.boss===true&&(!known||known.name===e.name);}
 const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)&&(!isRaidArea()||raidState&&!raidState.failed)?currentBiome+'|'+huntTarget:'';
 let raidPartyIds=new Set();
 const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
@@ -554,7 +555,7 @@ function hostArena(from,msg){
     room.credit=new Map(msg.enemies.map(e=>[e.mpId,new Set(Array.isArray(e.mpCredit)?e.mpCredit.filter(id=>isId(id)&&!room.locked.has(id)).slice(0,MAX_PLAYERS):[])]));
     for(const p of room.ids)if(p!==from)deliver(p,msg);
   }else if(msg.t==='arena-kill'){
-    if(!msg.enemy.mpId.startsWith('npc:'+room.epoch+':')||room.kills.has(msg.enemy.mpId))return;
+    if(!msg.enemy.mpId.startsWith('npc:'+room.epoch+':')||room.kills.has(msg.enemy.mpId)||!validNexRewardSource(msg.key,msg.enemy,room.world?.enemies.find(e=>e.mpId===msg.enemy.mpId)))return;
     room.kills.add(msg.enemy.mpId);
     if(room.kills.size>256)room.kills.delete(room.kills.values().next().value);
     const eligible=msg.eligible.filter(p=>room.ids.has(p)&&!room.locked.has(p));
@@ -642,6 +643,7 @@ function receiveArena(msg){
     if(e.hp===0)finishEnemyKill(e);
     else {const d=msg.debuffs;if(d&&validHitDebuffs(d)){for(let i=0;i<d.poison;i++)applyVenom(e,clock);if(d.stun)e.stunUntil=Math.max(e.stunUntil||0,clock+d.stun);if(d.breakDuration){e.breakPower=d.breakPower;e.breakUntil=clock+d.breakDuration;}if(d.weaken)e.weakenUntil=clock+d.weaken;}if(!msg.reflection&&!e.hitAt&&!e.smashAt&&e.anim<5)enemyAnim(e,3);}
   }else if(msg.t==='arena-kill'&&!owns()){
+    if(!validNexRewardSource(msg.key,msg.enemy,enemies.find(e=>e.mpId===msg.enemy.mpId)))return;
     observeFarmingDamage(msg.enemy);logFightDamage(msg.enemy);
     if(deathLocked||hp<=0||!msg.eligible.includes(session.you)||rewarded.has(msg.enemy.mpId))return;
     rewarded.add(msg.enemy.mpId);
@@ -816,7 +818,7 @@ function shareSplats(start,targets){
 }
 finishEnemyKill=function(target){
   if(rewarding||!session||!currentArena())return originalKill(target);
-  if(!owns()||predicting||target.killRecorded)return;
+  if(!owns()||predicting||target.killRecorded||!validNexRewardSource(currentArena(),target))return;
   identify(target);if(localAttack)participate(target,session.you);
   if(target.boss&&Number.isFinite(target.fightStarted))target.bossKillMs=Math.max(1,Math.round((clock-target.fightStarted)*1000));const eligible=[...(participants.get(target.mpId)||[])],wire=rebase(copy(target),-clock);logFightDamage(target);
   if(eligible.includes(session.you)&&!deathLocked&&hp>0)originalKill(target);
