@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "test:launch": "node scripts/launch-test.mjs",
-    "dist": "electron-builder --win nsis --x64 --publish never"
+    "dist": "electron-builder --win nsis --x64 --publish never",
+    "perf": "node scripts/perf.mjs"
   },
   "devDependencies": {
     "electron": "39.2.7",
