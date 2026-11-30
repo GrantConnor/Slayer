@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.26",
+  "version": "1.12.27",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -31,6 +31,7 @@
       "Slayer.html",
       "multiplayer-client.js",
       "trading.js",
+      "player-rig.js",
       "netcode/index.js",
       "netcode/signaling-client.js",
       "netcode/peer.js",
