@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.10.90",
+  "version": "1.10.91",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -35,6 +35,12 @@
       "Splash.html",
       "Loading.gif",
       "assets/**/*",
+      "jungle-entrance.png",
+      "temple-entrance.png",
+      "entrance-hall.png",
+      "tree-sentinel-png.png",
+      "mossy-golem.png",
+      "dungeon-mob.png",
       "package.json"
     ],
     "win": {
