@@ -387,6 +387,7 @@ window.slayerParty = {
   bossDamage(e){return session&&currentArena()?e.mpDamage?.[session.you]||0:undefined;},
   resetFarmingDamage:resetPartyFarming,
   isLocalTreeTarget(id){return !!session&&session.you===id;},
+  treeDismountImpact(e){if(owns()&&e.treeDismount){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   treeWrathImpact(e){if(owns()&&e.treeWrath){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   bossCombatTarget(e){if(!owns()||!(e.boss||e.raidBoss))return null;return selectTarget(e,false);},
   combatTarget(e){return owns()?selectTarget(e,false):null;},
@@ -663,6 +664,7 @@ function sharedHazards(e){
   for(const b of e.lavaBalls||[]){if(!b.mpAttack)continue;const id=e.mpId+'|'+b.mpAttack,old=hazardContacts.get(id)||{contact:false,at:-Infinity};const px=Math.max(x-25,Math.min(x+25,b.x)),py=Math.max(floor-y-145,Math.min(floor-y,b.y)),touch=(b.x-px)**2+(b.y-py)**2<=WYRM_LAVA_RADIUS**2;if(touch&&!old.contact&&clock>=old.at+1){old.at=clock;sharedDamage(e,resolveIncomingDamage(250,e,'hazard'),'Wildy Wyrm lava ball');}old.contact=touch;hazardContacts.set(id,old);}
 }
 function applySharedSpecialEnd(e){
+  if(e.name==='Tree Sentinel'&&e.treeDismount){applyTreeDismountImpact(e,true);return;}
   if(e.name==='Tree Sentinel'&&e.treeWrath){applyTreeWrathImpact(e,true);return;}
   const a=e.nexSpecial;if(!a||!a.mpAttack||!claimOnce(e.mpId+'|end|'+a.mpAttack))return;
   if(a.phase===1&&(e.x-x)*dir>=0)nexSpecialDamage(e,4);
