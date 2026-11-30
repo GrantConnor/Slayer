@@ -103,10 +103,10 @@ function validatorFor(role) {
     if (msg.t==='arena-lock'&&role==='guest') return validArena(msg.key)&&typeof msg.locked==='boolean'?{ok:true,data:{t:msg.t,key:msg.key,locked:msg.locked}}:bad('bad lock');
     if (msg.t==='arena-transfer'&&role==='guest') return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.owner)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&Array.isArray(msg.credit)&&msg.credit.length<=24&&msg.credit.every(c=>isNpcId(c.id)&&Array.isArray(c.ids)&&c.ids.length<=MAX_PLAYERS&&c.ids.every(isId))?{ok:true,data:msg}:bad('bad transfer');
     if (msg.t==='arena-splats') return validArena(msg.key)&&isId(msg.epoch)&&Array.isArray(msg.hits)&&msg.hits.length<=24&&msg.hits.every(validSplat)?{ok:true,data:msg}:bad('bad splats');
-    if (msg.t === 'arena-destination' && role==='guest') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key,raidJoin:msg.raidJoin===true}}:bad('bad destination');
+    if (msg.t === 'arena-destination' && role==='guest') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key,raidJoin:msg.raidJoin===true,raidPrepare:msg.raidPrepare===true}}:bad('bad destination');
     if (msg.t === 'arena-enter' && role==='host') return validArena(msg.key)?{ok:true,data:{t:msg.t,key:msg.key}}:bad('bad arena');
     if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
-    if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&(!raidKey(msg.key)||(int(msg.raidWave,1,3)&&typeof msg.raidCleared==='boolean'&&typeof msg.raidReady==='boolean'&&num(msg.raidDelay,0,3)))?{ok:true,data:msg}:bad('bad world');
+    if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&(!raidKey(msg.key)||(int(msg.raidWave,1,3)&&typeof msg.raidCleared==='boolean'&&typeof msg.raidReady==='boolean'&&num(msg.raidDelay,0,5)&&typeof msg.raidFirst==='boolean'&&typeof msg.raidStarted==='boolean'&&Array.isArray(msg.raidPresent)&&msg.raidPresent.length<=MAX_PLAYERS&&msg.raidPresent.every(isId)))?{ok:true,data:msg}:bad('bad world');
     if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&validHitDebuffs(msg.debuffs)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
     if(msg.t==='arena-unique')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&isNpcId(msg.enemy)&&typeof msg.boss==='string'&&!!bossMeta[msg.boss]&&typeof msg.item==='string'&&msg.item.length<=100&&isUniqueLoot(msg.item,msg.boss)&&(Object.hasOwn(equipmentCatalog,msg.item)||Object.hasOwn(slayerGear,msg.item))&&int(msg.count,1,100)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad unique drop');
     if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
@@ -187,7 +187,7 @@ function start(s, name) {
   s.on('message', ({ from, msg }) => (s.isHost ? onHostMessage(from, /** @type {any} */ (msg)) : onGuestMessage(/** @type {any} */ (msg))));
   s.on('peer-joined', ({ peerId }) => {
     // A guest's hello can arrive before its channels count as joined; send the roster it missed.
-    if (members.has(peerId)) {sendTo(peerId, 'reliable', rosterMessage());if(s.isHost)sendTo(peerId,'reliable',{t:'arena-destination',key:hostDestination});}
+    if (members.has(peerId)) {sendTo(peerId, 'reliable', rosterMessage());if(s.isHost)sendTo(peerId,'reliable',{t:'arena-destination',key:hostDestination,raidPrepare:raidPreparing&&raidPartyIds.has(peerId)});}
   });
   s.on('peer-left', ({ peerId, reason }) => {
     const m = members.get(peerId);
@@ -235,8 +235,9 @@ function onHostMessage(from, msg) {
   if (msg.t === 'hello') {
     const old = members.get(from);
     members.set(from, { name: msg.name, isHost: false, appearance: msg.appearance, samples: old?.samples ?? [], lastSeq: old?.lastSeq ?? -1 });
+    if(raidPreparing)raidPartyIds.add(from);
     broadcast('reliable', rosterMessage());
-    sendTo(from,'reliable',{t:'arena-destination',key:hostDestination});
+    sendTo(from,'reliable',{t:'arena-destination',key:hostDestination,raidPrepare:raidPreparing&&raidPartyIds.has(from)});
     render();
     if (!old) setStatus(msg.name + ' joined.');
   } else if (msg.t === 'appearance') {
@@ -402,6 +403,8 @@ function drawPartyHUD(){
 window.slayerParty = {
   cancelTrade(){trading.cancel();},
   drawPartyHUD,
+  inParty(){return !!session;},
+  raidPresence(){if(!session)return 'Players present: 1/1';const ids=session.isHost?[...raidPartyIds].filter(id=>arenaMembers.get(id)===currentArena()):raidState?.presentIds||[];return 'Players present: '+ids.length+'/'+(session.isHost?raidPartyIds.size:members.size);},
   raidOwner(){return !session||owns();},
   raidReady(){return !session||raidPartyReady();},
   raidTransition(){if(session?.isHost)arenaFrame(performance.now());},
@@ -456,7 +459,11 @@ const validEnemy=e=>isObj(e)&&isNpcId(e.mpId)&&typeof e.name==='string'&&Object.
   num(e.x,0,WORLD_WIDTH)&&num(e.home,0,WORLD_WIDTH)&&num(e.hp,0,10000000)&&num(e.max,1,10000000)&&e.hp<=e.max&&int(e.anim,0,7)&&(e.face===1||e.face===-1)&&num(e.level,0,1000);
 function validNexRewardSource(key,e,known){const expected=key.slice(key.indexOf('|')+1);if(!isNex(e)&&expected!=='Nex'&&expected!==NEX_HARD&&!(known&&isNex(known)))return true;return isNex(e)&&e.name===expected&&e.boss===true&&(!known||known.name===e.name);}
 const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)&&(!isRaidArea()||raidState&&!raidState.failed)?currentBiome+'|'+huntTarget:'';
-let raidPartyIds=new Set();
+let raidPartyIds=new Set(),raidPreparing=false;
+const raidLobby=document.createElement('section');raidLobby.hidden=true;raidLobby.setAttribute('role','dialog');raidLobby.setAttribute('aria-label','Raid preparation');raidLobby.style.cssText='position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,90vw);background:#211d18;color:#e8d8b5;border:2px solid #a58b5b;box-shadow:0 0 0 100vmax #0009;padding:20px;z-index:10050;box-sizing:border-box';
+const raidLobbyTitle=document.createElement('h2');raidLobbyTitle.textContent='Jungle Temple Raid';raidLobbyTitle.style.cssText='color:#d6b575;margin:0 0 12px';const raidLobbyStatus=document.createElement('p'),raidLobbyRows=document.createElement('div'),raidLobbyStart=document.createElement('button'),raidLobbyCancel=document.createElement('button');raidLobbyStart.textContent='Start Raid';raidLobbyCancel.textContent='Cancel Raid';raidLobbyStart.style.marginRight='10px';raidLobby.append(raidLobbyTitle,raidLobbyStatus,raidLobbyRows,raidLobbyStart,raidLobbyCancel);document.body.append(raidLobby);
+let raidLobbySignature='';function renderRaidLobby(){const show=!!session&&currentBiome===7&&!!raidState&&!raidState.failed&&!raidState.lobbyStarted;if(!show){raidLobby.hidden=true;window.slayerRaidLobbyOpen=false;raidLobbySignature='';return;}if(raidLobby.hidden){keys.clear();raidLobby.hidden=false;}window.slayerRaidLobbyOpen=true;const present=session.isHost?[...raidPartyIds].filter(id=>arenaMembers.get(id)===arenaKey&&!!arenaKey):raidState.presentIds||[];const ids=session.isHost?[...raidPartyIds]:[...members.keys()];const signature=JSON.stringify([ids.map(id=>[id,members.get(id)?.name]),present,session.isHost,raidPartyReady()]);if(signature===raidLobbySignature)return;raidLobbySignature=signature;raidLobbyRows.replaceChildren();for(const id of ids){const row=document.createElement('p'),label=document.createElement('span'),status=document.createElement('span');row.style.cssText='display:flex;justify-content:space-between;margin:8px 0';label.textContent=(members.get(id)?.name||'Party member')+(id===session.you?' (you)':'');status.textContent=present.includes(id)?'Ready':'Waiting to join';status.style.color=present.includes(id)?'#75c58a':'#d6b575';row.append(label,status);raidLobbyRows.append(row);}raidLobbyStatus.textContent='Players present: '+present.length+'/'+ids.length;raidLobbyStart.hidden=!session.isHost;raidLobbyCancel.hidden=!session.isHost;raidLobbyStart.disabled=!raidPartyReady();}
+raidLobbyStart.onclick=()=>{if(!session?.isHost||currentBiome!==7||!raidState||raidState.lobbyStarted||!raidPartyReady())return;raidState.lobbyStarted=true;raidPreparing=false;raidState.waveAt=null;renderRaidLobby();publishWorld(performance.now(),true);};raidLobbyCancel.onclick=()=>{if(session?.isHost&&raidState&&!raidState.lobbyStarted)abortRaidParty('Raid preparation cancelled.');renderRaidLobby();};
 const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
 const follows=()=>!!session&&!!currentArena()&&!owns();
 const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'||k==='pbInvalid'?undefined:v));
@@ -470,7 +477,7 @@ function rebase(e,offset){
 }
 function resetArena(){
   arenaMembers.clear();arenaRooms.clear();participants.clear();rewarded.clear();hitTimes.clear();seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
-  raidPartyIds.clear();arenaKey=owner=epoch=hostDestination='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;joiningHostPortal=false;deathLocked=false;
+  raidPartyIds.clear();raidPreparing=false;raidLobby.hidden=true;window.slayerRaidLobbyOpen=false;raidLobbySignature='';arenaKey=owner=epoch=hostDestination='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;joiningHostPortal=false;deathLocked=false;
 }
 function deliver(id,msg){if(id===session.you)receiveArena(msg);else sendTo(id,'reliable',msg);}
 function setPeerArena(id,key){
@@ -507,13 +514,13 @@ function hostArena(from,msg){
     if(!msg.key){if(raidKey(hostDestination)&&raidPartyIds.has(from)&&arenaMembers.get(from)===hostDestination){abortRaidParty('Raid abandoned.');return;}setPeerArena(from,'');closeEmptyArena();}
     else if(from===session.you&&msg.key!==hostDestination){
       const wasRaid=raidKey(hostDestination),nextRaid=raidKey(msg.key);
-      if(nextRaid&&!wasRaid)raidPartyIds=new Set(members.keys());
+      if(nextRaid&&!wasRaid){raidPartyIds=new Set(members.keys());raidPreparing=Number(msg.key.split('|')[0])===7&&!raidState?.lobbyStarted;}
       for(const id of [...arenaMembers.keys()])if(id!==session.you)setPeerArena(id,'');
       hostDestination=msg.key;setPeerArena(from,msg.key);
-      if(nextRaid){for(const id of members.keys())if(id!==session.you)deliver(id,{t:'arena-destination',key:hostDestination,raidJoin:raidPartyIds.has(id)});}
-      else{raidPartyIds.clear();broadcast('reliable',{t:'arena-destination',key:hostDestination});}
+      if(nextRaid){for(const id of members.keys())if(id!==session.you)deliver(id,{t:'arena-destination',key:hostDestination,raidJoin:!raidPreparing&&raidPartyIds.has(id),raidPrepare:raidPreparing&&raidPartyIds.has(id)});}
+      else{raidPartyIds.clear();raidPreparing=false;broadcast('reliable',{t:'arena-destination',key:hostDestination});}
     }else if(msg.key===hostDestination&&arenaRooms.has(msg.key)&&(!raidKey(msg.key)||raidPartyIds.has(from)))setPeerArena(from,msg.key);
-    else sendTo(from,'reliable',{t:'arena-destination',key:hostDestination});
+    else sendTo(from,'reliable',{t:'arena-destination',key:hostDestination,raidPrepare:raidPreparing&&raidPartyIds.has(from)});
     return;
   }
   const room=arenaRooms.get(msg.key);
@@ -564,7 +571,7 @@ function hostArena(from,msg){
   }
 }
 function raidPartyReady(){if(!session||!isRaidArea())return true;if(!ready||arenaKey!==currentArena()||!raidState||raidState.failed)return false;return session.isHost?raidPartyIds.size>0&&[...raidPartyIds].every(id=>arenaMembers.get(id)===arenaKey):raidState.partyReady===true;}
-function abortRaidParty(reason){if(!session?.isHost)return;hostDestination='';raidPartyIds.clear();for(const id of [...arenaMembers.keys()])setPeerArena(id,'');broadcast('reliable',{t:'arena-destination',key:''});raidLeave(reason);arenaKey=owner=epoch='';ready=false;}
+function abortRaidParty(reason){if(!session?.isHost)return;hostDestination='';raidPartyIds.clear();raidPreparing=false;for(const id of [...arenaMembers.keys()])setPeerArena(id,'');broadcast('reliable',{t:'arena-destination',key:''});raidLeave(reason);arenaKey=owner=epoch='';ready=false;}
 function requestRaidAbort(){if(!session)return;if(session.isHost)abortRaidParty('Raid failed or abandoned.');else if(arenaKey&&epoch)sendArena({t:'arena-death',key:arenaKey,epoch});}
 function identify(e){if(!isNpcId(e.mpId))e.mpId='npc:'+epoch+':'+(++idCounter);return e.mpId;}
 function participate(e,id){const k=identify(e);if(!participants.has(k))participants.set(k,new Set());participants.get(k).add(id);}
@@ -573,8 +580,9 @@ function receiveArena(msg){
   if(msg.t==='arena-destination'){
     if(session.isHost)return;
     if(hostDestination!==msg.key)deathLocked=false;
-    hostDestination=msg.key;
+    hostDestination=msg.key;raidPreparing=msg.raidPrepare===true;
     if(raidKey(msg.key)){
+      if(raidPreparing){if(currentArena()!==msg.key&&currentBiome!==0)returnGuestToHub();portalNotice('Raid preparation is open — use the Nexus Portal to join.');return;}
       if(!msg.raidJoin){if(isRaidArea())raidLeave('Raid ended.');return;}
       const i=Number(msg.key.split('|')[0]),expected=msg.key,activeSession=session;
       if(currentArena()===expected)return;
@@ -628,7 +636,7 @@ function receiveArena(msg){
       if(e){for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
       else fresh.push(data);
     }
-    enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:null;}
+    enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
     const e=enemies.find(e=>validEnemy(e)&&e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
     if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||Math.abs(sample.x-e.x)>450||Math.abs(sample.y)>100)return;
@@ -686,7 +694,7 @@ openPortal=function(){
   }
   keys.clear();
   if(!hostDestination){portalNotice('Waiting for the party host to start an instance.');return;}
-  if(raidKey(hostDestination)){portalNotice('Raid already in progress. Wait for the next run.');return;}
+  if(raidKey(hostDestination)){if(!session.isHost&&raidPreparing&&currentBiome===0&&Number(hostDestination.split('|')[0])===7){const expected=hostDestination,activeSession=session;void raidAssetsPromise.then(ok=>{if(session!==activeSession||hostDestination!==expected||!raidPreparing||currentBiome!==0)return;if(!ok||slayerLevel<50||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(7,true))arenaFrame(performance.now());});return;}portalNotice('Raid already in progress. Wait for the next run.');return;}
   const split=hostDestination.indexOf('|'),biome=Number(hostDestination.slice(0,split)),name=hostDestination.slice(split+1);
   if(!huntEligible(name,biome)){portalNotice('You do not meet the requirements for the host’s hunt.');return;}
   if(!biomeArt[biome]?.complete||!biomeArt[biome]?.naturalWidth){portalNotice('Destination artwork is still loading. Try again.');return;}
@@ -715,14 +723,14 @@ function arenaFrame(now){
     if(key){enemies=[];enemy=null;}
     sendArena({t:'arena-enter',key});
   }
-  publishWorld(now);
+  renderRaidLobby();publishWorld(now);
 }
 function publishWorld(now,force=false){
   const key=currentArena();
   if(!owns()||!key||(!force&&now-lastWorld<100))return;
   lastWorld=now;
   const world=enemies.slice(0,24).map(e=>{identify(e);return {...rebase(copy(e),-clock),mpCredit:[...(participants.get(e.mpId)||[])]};});
-  const msg={t:'arena-world',key,epoch,seq:++seq,enemies:world};if(isRaidArea()&&raidState)Object.assign(msg,{raidWave:raidState.wave,raidCleared:raidState.cleared,raidReady:raidPartyReady(),raidDelay:raidState.waveAt===null?0:Math.min(3,Math.max(0,raidState.waveAt-clock))});
+  const msg={t:'arena-world',key,epoch,seq:++seq,enemies:world};if(isRaidArea()&&raidState)Object.assign(msg,{raidWave:raidState.wave,raidCleared:raidState.cleared,raidReady:raidPartyReady(),raidFirst:!!raidState.firstPending,raidStarted:!!raidState.lobbyStarted,raidPresent:[...raidPartyIds].filter(id=>arenaMembers.get(id)===key),raidDelay:raidState.waveAt===null?0:Math.min(5,Math.max(0,raidState.waveAt-clock))});
   if(new TextEncoder().encode(JSON.stringify(msg)).length<15500)sendArena(msg);
 }
 spawnEnemy=function(){if(session&&currentArena())return;return originalSpawn();};
