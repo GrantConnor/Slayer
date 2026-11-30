@@ -2,7 +2,7 @@
 export function createTrading({getSession,members,sendTo}){
 const empty=()=>({items:[],gold:0,free:28});
 const maxGP=Number.MAX_SAFE_INTEGER;
-const validName=n=>typeof n==='string'&&n.length<=100&&(Object.hasOwn(equipmentCatalog,n)||Object.hasOwn(slayerGear,n))&&!petBoss(n)&&!['Slayer Cape','Strength Cape','Defence Cape','Critical Strike Cape','Critical Damage Cape','Ancient Talisman','Ancient Slayer Helmet'].includes(n)&&!/^(Locked Items Bag|Slayer Gear Bag|Slayer Bag Expansion)$/.test(n);
+const validName=n=>typeof n==='string'&&n.length<=100&&(Object.hasOwn(equipmentCatalog,n)||Object.hasOwn(slayerGear,n))&&!petBoss(n)&&!['Slayer Cape','Strength Cape','Defence Cape','Critical Strike Cape','Critical Damage Cape','Ancient Talisman','Ancient Slayer Helmet'].includes(n)&&!/^(Locked Items Bag|Slayer Gear Bag|Slayer Bag Expansion(?: II)?)$/.test(n);
 const validId=v=>typeof v==='string'&&v.length>0&&v.length<=64;
 const integer=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
 const validOffer=o=>o&&Array.isArray(o.items)&&o.items.length<=28&&o.items.every(a=>a&&validName(a.name)&&integer(a.qty,1000000000)&&a.qty>0)&&new Set(o.items.map(a=>a.name)).size===o.items.length&&integer(o.gold,maxGP)&&integer(o.free,28);
