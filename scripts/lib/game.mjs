@@ -18,7 +18,8 @@ export const realSave = path.join(appData, 'Slayer Hub', 'saves', 'character.jso
 // onExit(code) fires only if Electron exits before stop() is called.
 // seedSave: a character.json to copy into the throwaway profile before start.
 // keep: reuse the profile left by an earlier launch (its GPU shader and code caches), no wipe or seed.
-export function launchGame(profile, {onExit, seedSave, keep = false} = {}) {
+// env: extra environment variables for the game process.
+export function launchGame(profile, {onExit, seedSave, keep = false, env = {}} = {}) {
   const dataDir = path.join(appData, 'Slayer Hub-profile-' + profile);
   if (!keep) fs.rmSync(dataDir, {recursive: true, force: true});
   if (seedSave && !keep) {
@@ -27,7 +28,7 @@ export function launchGame(profile, {onExit, seedSave, keep = false} = {}) {
   }
   const child = spawn(electron, ['.', '--remote-debugging-port=0'], {
     cwd: root,
-    env: {...process.env, SLAYER_PROFILE: profile, ELECTRON_ENABLE_LOGGING: '1'},
+    env: {...process.env, ...env, SLAYER_PROFILE: profile, ELECTRON_ENABLE_LOGGING: '1'},
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   let exited = false, stopping = false;
@@ -109,4 +110,17 @@ export async function waitForBoot(cdp, game, timeoutMs, pollMs = 250) {
     await sleep(pollMs);
   }
   return state ?? {ready: false, failed: false, error: ''};
+}
+
+// main.js logs files the game could not load and renderer crashes to session.log.
+// Returns them as [kind, detail] pairs.
+export function sessionProblems(dataDir) {
+  const log = path.join(dataDir, 'logs', 'session.log');
+  if (!fs.existsSync(log)) return [];
+  const found = [];
+  for (const line of fs.readFileSync(log, 'utf8').split('\n')) {
+    const m = /^\S+ \[(file|renderer crashed)\] (.*)$/.exec(line);
+    if (m) found.push([m[1], m[2]]);
+  }
+  return found;
 }

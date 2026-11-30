@@ -8,7 +8,9 @@
     "test:launch": "node scripts/launch-test.mjs",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "perf": "node scripts/perf.mjs",
-    "perf:walk": "node scripts/startup-walk.mjs"
+    "perf:walk": "node scripts/startup-walk.mjs",
+    "party": "node scripts/party.mjs",
+    "test:party": "node scripts/party.mjs --check"
   },
   "devDependencies": {
     "electron": "39.2.7",

@@ -3,7 +3,7 @@
 // renderer crash. Run with `npm run test:launch`. No dependencies beyond Electron.
 import fs from 'node:fs';
 import path from 'node:path';
-import {launchGame, waitForBoot, sleep} from './lib/game.mjs';
+import {launchGame, waitForBoot, sessionProblems, sleep} from './lib/game.mjs';
 
 const BOOT_TIMEOUT_MS = 90_000;
 const SETTLE_MS = 5_000; // keep watching after boot for late module loads
@@ -50,23 +50,13 @@ async function checkSaves(cdp) {
   if (saved() !== 'Launch2') fail('save', 'background save did not write the name');
 }
 
-// main.js logs files the game could not load and renderer crashes to session.log;
-// JavaScript errors also land there but are already reported above.
-function mainProcessProblems() {
-  const log = path.join(game.dataDir, 'logs', 'session.log');
-  if (!fs.existsSync(log)) return;
-  for (const line of fs.readFileSync(log, 'utf8').split('\n')) {
-    const m = /^\S+ \[(file|renderer crashed)\] (.*)$/.exec(line);
-    if (m) fail(m[1], m[2]);
-  }
-}
-
 const started = Date.now();
 try { await run(); }
 catch (e) { fail('harness', e.message); }
 finally {
   await game.stop();
-  mainProcessProblems();
+  // JavaScript errors also land in session.log but are already reported above.
+  for (const [kind, detail] of sessionProblems(game.dataDir)) fail(kind, detail);
   game.removeProfile();
 }
 

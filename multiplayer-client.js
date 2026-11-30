@@ -5,7 +5,8 @@
 import { hostRoom, joinRoom } from './netcode/index.js';
 import { createTrading } from './trading.js';
 
-const SIGNALING_URL = 'https://netcode-signaling.kwuasimoto.workers.dev';
+// A development build can point at another server (SLAYER_SIGNALING_URL, see main.js); players always get the deployed one.
+const SIGNALING_URL = window.slayerApp?.signalingUrl || 'https://netcode-signaling.kwuasimoto.workers.dev';
 const GAME_ID = 'slayer-hub';
 const MAX_PLAYERS = 4;
 const SEND_EVERY_MS = 66;        // ~15 Hz while something changes
@@ -405,6 +406,8 @@ window.slayerParty = {
   cancelTrade(){trading.cancel();},
   drawPartyHUD,
   inParty(){return !!session;},
+  // Names of party members whose position updates have reached this window (used by scripts/party.mjs).
+  remoteSeen(){return [...members].filter(([id,m])=>id!==session?.you&&m.samples.length>0).map(([,m])=>m.name);},
   raidPresence(){if(!session)return 'Players present: 1/1';const ids=session.isHost?[...raidPartyIds].filter(id=>arenaMembers.get(id)===currentArena()):raidState?.presentIds||[];return 'Players present: '+ids.length+'/'+(session.isHost?raidPartyIds.size:members.size);},
   raidOwner(){return !session||owns();},
   raidReady(){return !session||raidPartyReady();},
