@@ -19,6 +19,14 @@ try {
   hp=maxHP();clock=e.nextAttack+.01;updateEnemies(0);
   check(shadowPhase(e)==='raised','windup');drawShadowBoss(e);
   const at=e.shadowSlam.at;
+  const part=drawShadowPart,arm='arm-'+(e.shadowSlam.side<0?'left':'right')+'-';
+  function shownAt(offset){
+    const parts=[]; drawShadowPart=(name,...args)=>{parts.push(name);part(name,...args)};
+    try{clock=at+offset;drawShadowBoss(e);return parts}finally{drawShadowPart=part}
+  }
+  check(shownAt(-.18).includes(arm+'raised'),'hold until final 175ms');
+  check(shownAt(-.17).includes(arm+'reach'),'fast downswing');
+  check(shownAt(0).includes(arm+'slam'),'contact at scheduled impact');
   clock=at+.03;x=e.x+shadowFist(e).halfWidth+30;const before=hp;shadowLocalImpact();check(hp===before,'horizontal dodge');
   x=e.x;y=85;shadowLocalImpact();check(hp===before,'vertical dodge');
   y=0;e.damage=4;shadowLocalImpact();const after=hp;shadowLocalImpact();check(before>after&&after===hp,'single impact');

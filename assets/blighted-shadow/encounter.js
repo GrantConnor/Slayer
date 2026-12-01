@@ -2,6 +2,8 @@
    in arena coordinates; positive player height is measured above the bridge. */
 const BLIGHTED_SHADOW = 'Blighted Shadow';
 const shadowParts = {};
+const shadowReachDuration = .35;
+const shadowStrikeDuration = shadowReachDuration / 2;
 const shadowImpactDuration = .24;
 const shadowCounterDuration = 2.4;
 const shadowRetractDuration = .55;
@@ -22,7 +24,7 @@ function shadowPhase(e, now = clock) {
   const attack = e.shadowSlam;
   if (!attack) return 'idle';
   const age = now - attack.at;
-  if (age < -.35) return 'raised';
+  if (age < -shadowReachDuration) return 'raised';
   if (age < 0) return 'reach';
   if (age < shadowImpactDuration) return 'impact';
   if (age < shadowImpactDuration + shadowCounterDuration) return 'exposed';
@@ -88,7 +90,25 @@ function drawShadowBoss(e) {
   g.beginPath(); g.rect(0, 0, WORLD_WIDTH, floor-3); g.clip();
   for (const sign of [-1, 1]) {
     if (grounded && sign === side) continue;
-    const pose = sign === side && active ? (phase === 'withdraw' ? 'reach' : phase) : 'idle';
+    let pose = sign === side && active ? phase : 'idle';
+    if (pose === 'withdraw') pose = 'reach';
+    if (pose === 'reach' && phase === 'reach') {
+      const remaining = e.shadowSlam.at - clock;
+      if (remaining > shadowStrikeDuration) {
+        pose = 'raised';
+      } else {
+        // Accelerate the visible downswing into the scheduled contact frame.
+        const progress = 1 - remaining / shadowStrikeDuration;
+        const swing = progress * progress;
+        g.save();
+        g.translate(fist.shoulder, chest);
+        g.rotate(-side * .85 * (1-swing));
+        drawShadowPart('arm-' + (side < 0 ? 'left' : 'right') + '-reach',
+          0, 0, .72 + (fist.stretch-.72)*swing, .52 + ((floor-chest)/351-.52)*swing);
+        g.restore();
+        continue;
+      }
+    }
     const arm = 'arm-' + (sign < 0 ? 'left-' : 'right-') + pose;
     drawShadowPart(arm, body + sign*118, chest, pose === 'idle' ? .58 : .72, .52);
   }
