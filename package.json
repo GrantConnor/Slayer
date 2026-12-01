@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.46",
+  "version": "1.12.47",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -43,6 +43,8 @@
       "jungle-entrance.png",
       "temple-entrance.png",
       "entrance-hall.png",
+      "the-descent.png",
+      "the-descent-platform.png",
       "tree-sentinel-png.png",
       "mossy-golem.png",
       "dungeon-mob.png",
