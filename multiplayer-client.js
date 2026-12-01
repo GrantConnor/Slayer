@@ -145,7 +145,7 @@ function localName() {
 function localAppearance() {
   /** @type {Appearance} */
   const out = {};
-  for (const slot of SLOT_NAMES) out[slot] = equipmentSlots[slot] ?? null;
+  for (const slot of SLOT_NAMES) out[slot] = baseItemName(equipmentSlots[slot]) ?? null;
   return out;
 }
 

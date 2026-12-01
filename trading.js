@@ -1,7 +1,15 @@
 // Hub trading: the party room (signaling/src/party.ts) brokers revisioned offers; clients reserve locally until commit.
 export function createTrading({getSession,members,send}){
 const maxGP=Number.MAX_SAFE_INTEGER;
-const validName=n=>typeof n==='string'&&n.length<=100&&(Object.hasOwn(equipmentCatalog,n)||Object.hasOwn(slayerGear,n))&&!petBoss(n)&&!['Slayer Cape','Strength Cape','Defence Cape','Critical Strike Cape','Critical Damage Cape','Ancient Talisman','Ancient Slayer Helmet'].includes(n)&&!/^(Locked Items Bag|Slayer Gear Bag|Slayer Bag Expansion(?: II)?)$/.test(n);
+function validName(name){
+ if(typeof name!=='string'||name.length>100)return false;
+ const base=baseItemName(name);
+ return (Object.hasOwn(equipmentCatalog,base)||Object.hasOwn(slayerGear,base))
+  &&(!augmentationRank(name)||augmentationEligible(base))
+  &&!petBoss(base)
+  &&!['Slayer Cape','Strength Cape','Defence Cape','Critical Strike Cape','Critical Damage Cape','Ancient Talisman','Ancient Slayer Helmet'].includes(base)
+  &&!/^(Locked Items Bag|Slayer Gear Bag|Slayer Bag Expansion(?: II)?)$/.test(base);
+}
 const validId=v=>typeof v==='string'&&v.length>0&&v.length<=64;
 const integer=(v,max)=>Number.isSafeInteger(v)&&v>=0&&v<=max;
 const validOffer=o=>o&&Array.isArray(o.items)&&o.items.length<=28&&o.items.every(a=>a&&validName(a.name)&&integer(a.qty,1000000000)&&a.qty>0)&&new Set(o.items.map(a=>a.name)).size===o.items.length&&integer(o.gold,maxGP)&&integer(o.free,28);
