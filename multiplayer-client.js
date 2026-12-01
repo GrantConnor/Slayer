@@ -541,7 +541,7 @@ function receiveArena(msg){
     hitTimes.set(key,now);
     if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage,clock,true);return;}
     if(msg.siphon||isNex(e)&&e.nexSpecial)return;
-    const amount=Math.min(e.hp,msg.reflection?mossyDamage(e,msg.damage):msg.damage);
+    if(mossyImmune(e))return;const amount=Math.min(e.hp,msg.reflection?mossyDamage(e,msg.damage):e.name==='Mossy Golem'&&!e.mossyCoreUsed?Math.min(msg.damage,Math.max(0,e.hp-Math.ceil(e.max*.25))):msg.damage);
     participate(e,msg.from);creditBossDamage(e,msg.from,amount,msg.defence);e.hp-=amount;interruptRegeneration();if(msg.reflection)showElysianReflection(e,amount);
     // The attacking client's hitsplats arrive through arena-splats.
     if(e.hp===0)finishEnemyKill(e);
