@@ -109,7 +109,8 @@ function shadowLocalImpact() {
     if (Math.abs(shadowClawX(e.shadowSlam, clock)-x) > shadowSwipeRadius+20 || y >= shadowSwipeClearance) return;
   } else if (phase !== 'impact' || Math.abs(e.x-x) > shadowFist(e).halfWidth+20 || y >= 70) return;
   lastLocalShadowImpact = e.shadowSlam.id;
-  const raw = 550 + Math.floor(Math.random() * (e.damage - 550 + 1));
+  const minimum = Math.round(550 * raidDamageScale(e));
+  const raw = minimum + Math.floor(Math.random() * (Math.max(minimum,e.damage) - minimum + 1));
   const damage = boonDamage(resolveIncomingDamage(raw, e, 'special'));
   if (damage > 0) ccDamage(e, 'slam');
   mossyPlayerDamage(e, damage, phase === 'sweep' ? 'Blighted Shadow claw sweep' : 'Blighted Shadow fist slam');

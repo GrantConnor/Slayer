@@ -375,6 +375,7 @@ window.slayerParty = {
   arenaCredit(){return Object.fromEntries([...arenaCredit].map(([id,d])=>[members.get(id)?.name??id,d]));},
   remoteSeen(){return [...members].filter(([id,m])=>id!==session?.you&&m.samples.length>0).map(([,m])=>m.name);},
   raidPresence(){if(!session)return 'Players present: 1/1';return 'Players present: '+raidPresentIds.length+'/'+raidPartyIds.size;},
+  raidScalePlayers(){return session?Math.max(1,Math.min(MAX_PLAYERS,raidPartyIds.size)):1;},
   raidOwner(){return !session||owns();},
   raidLeader(){return !session||isLeader();},
   raidReady(){return !session||raidPartyReady();},
@@ -442,7 +443,7 @@ const validArena=k=>typeof k==='string'&&(k===''||(raidKey(k)&&k===Number(k.spli
   Object.hasOwn(monsterConfig,k.slice(k.indexOf('|')+1))&&(huntRoster[Number(k.split('|')[0])]||[]).some(r=>r[0]===k.slice(k.indexOf('|')+1)&&r[2])));
 const isNpcId=id=>typeof id==='string'&&/^npc:[0-9a-f-]{36}:\d+$/.test(id);
 const validEnemy=e=>isObj(e)&&isNpcId(e.mpId)&&typeof e.name==='string'&&Object.hasOwn(monsterConfig,e.name)&&
-  num(e.x,0,WORLD_WIDTH)&&num(e.home,0,WORLD_WIDTH)&&num(e.hp,0,10000000)&&num(e.max,1,10000000)&&e.hp<=e.max&&int(e.anim,0,7)&&(e.face===1||e.face===-1)&&num(e.level,0,1000);
+  num(e.x,0,WORLD_WIDTH)&&num(e.home,0,WORLD_WIDTH)&&num(e.hp,0,10000000)&&num(e.max,1,10000000)&&e.hp<=e.max&&int(e.anim,0,7)&&(e.face===1||e.face===-1)&&num(e.level,0,1000)&&(!e.raidEnemy||(int(e.raidScaleCount,1,4)&&num(e.damage,0,10000000)));
 function validNexRewardSource(key,e,known){const expected=key.slice(key.indexOf('|')+1);if(!isNex(e)&&expected!=='Nex'&&expected!==NEX_HARD&&!(known&&isNex(known)))return true;return isNex(e)&&e.name===expected&&e.boss===true&&(!known||known.name===e.name);}
 const currentArena=()=>currentBiome&&huntTarget&&huntEligible(huntTarget)&&(!isRaidArea()||raidState&&!raidState.failed)?currentBiome+'|'+huntTarget:'';
 /** Raid party and who is inside the raid, as the room reports them (arena-raid). */
@@ -505,6 +506,7 @@ function receiveArena(msg){
     for(const c of msg.credit)participants.set(c.id,new Set(c.ids));
     if(owns()){
       if(msg.enemies.length){const prior=new Map(enemies.map(e=>[e.mpId,e.ach]));enemies=msg.enemies.map(e=>{const next=rebase(copy(e),clock);if(prior.get(next.mpId))next.ach=prior.get(next.mpId);return next;});}
+      if(isRaidArea()&&raidState){const scaled=enemies.find(e=>Number.isInteger(e.raidScaleCount));if(scaled)raidState.scaleCount=scaled.raidScaleCount;}
       idCounter=Math.max(0,...enemies.map(e=>Number(e.mpId.split(':').at(-1))||0));
       seq=Math.max(seq,received,Number(msg.seq)||0);enemy=nearestEnemy();
     }return;
@@ -537,7 +539,7 @@ function receiveArena(msg){
       if(e){const shown=e.x;for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);if(e.name!==BLIGHTED_SHADOW)trackMob(e,shown);fresh.push(e);}
       else{if(data.name!==BLIGHTED_SHADOW)trackMob(data);fresh.push(data);}
     }
-    enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:currentBiome===10&&msg.raidCleared?(raidState.waveAt??clock):null;renderRaidLobby();}
+    enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){const scaled=fresh.find(e=>Number.isInteger(e.raidScaleCount));if(scaled)raidState.scaleCount=scaled.raidScaleCount;raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:currentBiome===10&&msg.raidCleared?(raidState.waveAt??clock):null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
     const e=enemies.find(e=>validEnemy(e)&&e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
     if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(sample.x-e.x)>450)||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(raidCombatHeight(sample.y))>100))return;
