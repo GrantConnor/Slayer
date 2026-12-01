@@ -10,11 +10,11 @@ import { createTrading } from './trading.js';
 // A development build can point at another server (SLAYER_SIGNALING_URL, see main.js); players always get the deployed one.
 const SIGNALING_URL = window.slayerApp?.signalingUrl || 'https://netcode-signaling.kwuasimoto.workers.dev';
 const MAX_PLAYERS = 4;
-const SEND_EVERY_MS = 50;        // 20 Hz while something changes
-const WORLD_EVERY_MS = 50;       // monster snapshots from the encounter owner, 20 Hz
+const SEND_EVERY_MS = 66;        // ~15 Hz while something changes
+const WORLD_EVERY_MS = 100;      // monster snapshots from the encounter owner, 10 Hz
 // Followers glide monsters toward the owner's snapshots instead of jumping to each one.
-const MOB_SMOOTH_MS = 60;        // time constant of the glide
-const MOB_EXTRAPOLATE_MS = 100;  // keep moving at the last known speed for at most this long after a snapshot
+const MOB_SMOOTH_MS = 80;        // time constant of the glide
+const MOB_EXTRAPOLATE_MS = 150;  // keep moving at the last known speed for at most this long after a snapshot (one interval plus jitter)
 const MOB_SNAP_PX = 160;         // a jump larger than this (spawn, teleport) is shown at once
 const MOB_MAX_SPEED = 1.5;       // px/ms; a faster apparent speed is a jump, not movement
 const KEEPALIVE_MS = 500;        // 2 Hz when standing still
@@ -628,7 +628,7 @@ function trackMob(e,shown){
   const now=performance.now(),x=e.x,p=mobNet.get(e);
   if(!Number.isFinite(x))return;
   if(!p||shown===undefined||!Number.isFinite(shown)||Math.abs(x-shown)>MOB_SNAP_PX){mobNet.set(e,{x,v:0,at:now});return;}
-  const dt=now-p.at,v=dt>=20?(x-p.x)/dt:p.v;  // snapshots that arrive bunched together keep the previous speed
+  const dt=now-p.at,v=dt>=40?(x-p.x)/dt:p.v;  // snapshots that arrive bunched together keep the previous speed
   mobNet.set(e,{x,v:Math.abs(v)<=MOB_MAX_SPEED?v:0,at:now});
   e.x=shown;
 }
