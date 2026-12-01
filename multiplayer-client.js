@@ -10,7 +10,13 @@ import { createTrading } from './trading.js';
 // A development build can point at another server (SLAYER_SIGNALING_URL, see main.js); players always get the deployed one.
 const SIGNALING_URL = window.slayerApp?.signalingUrl || 'https://netcode-signaling.kwuasimoto.workers.dev';
 const MAX_PLAYERS = 4;
-const SEND_EVERY_MS = 66;        // ~15 Hz while something changes
+const SEND_EVERY_MS = 50;        // 20 Hz while something changes
+const WORLD_EVERY_MS = 50;       // monster snapshots from the encounter owner, 20 Hz
+// Followers glide monsters toward the owner's snapshots instead of jumping to each one.
+const MOB_SMOOTH_MS = 60;        // time constant of the glide
+const MOB_EXTRAPOLATE_MS = 100;  // keep moving at the last known speed for at most this long after a snapshot
+const MOB_SNAP_PX = 160;         // a jump larger than this (spawn, teleport) is shown at once
+const MOB_MAX_SPEED = 1.5;       // px/ms; a faster apparent speed is a jump, not movement
 const KEEPALIVE_MS = 500;        // 2 Hz when standing still
 const RENDER_DELAY_MS = 100;     // remote players are drawn this far in the past, between two samples
 const APPEARANCE_CHECK_MS = 500;
@@ -403,6 +409,7 @@ window.slayerParty = {
     if (!session) return;
     const now = performance.now();
     trading.tick();
+    smoothMobs(now);
     arenaFrame(now);
     sendState(k, f, now);
     syncAppearance(now);
@@ -522,8 +529,8 @@ function receiveArena(msg){
     for(const wire of msg.enemies){
       if(!wire.mpId.startsWith('npc:'+epoch+':'))continue;
       const data=rebase(copy(wire),clock),e=old.get(data.mpId);observeFarmingDamage(data);
-      if(e){for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
-      else fresh.push(data);
+      if(e){const shown=e.x;for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);trackMob(e,shown);fresh.push(e);}
+      else{trackMob(data);fresh.push(data);}
     }
     enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:currentBiome===10&&msg.raidCleared?(raidState.waveAt??clock):null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
@@ -614,9 +621,27 @@ function arenaFrame(now){
   }
   renderRaidLobby();publishWorld(now);
 }
+/** Last snapshot per follower-side monster: position, speed (px/ms) and arrival time. @type {WeakMap<object,{x:number,v:number,at:number}>} */
+const mobNet=new WeakMap();let lastSmooth=0;
+/** Records the owner's new x for e and puts e back where it was drawn, so smoothMobs can glide it. @param {any} e @param {number} [shown] */
+function trackMob(e,shown){
+  const now=performance.now(),x=e.x,p=mobNet.get(e);
+  if(!Number.isFinite(x))return;
+  if(!p||shown===undefined||!Number.isFinite(shown)||Math.abs(x-shown)>MOB_SNAP_PX){mobNet.set(e,{x,v:0,at:now});return;}
+  const dt=now-p.at,v=dt>=20?(x-p.x)/dt:p.v;  // snapshots that arrive bunched together keep the previous speed
+  mobNet.set(e,{x,v:Math.abs(v)<=MOB_MAX_SPEED?v:0,at:now});
+  e.x=shown;
+}
+/** Followers only: moves each monster toward its last snapshot, carried forward at its last speed. @param {number} now */
+function smoothMobs(now){
+  const dt=Math.min(100,Math.max(0,now-(lastSmooth||now)));lastSmooth=now;
+  if(!follows()||!ready||arenaKey!==currentArena())return;
+  const k=1-Math.exp(-dt/MOB_SMOOTH_MS);
+  for(const e of enemies){const p=mobNet.get(e);if(!p)continue;const target=Math.max(0,Math.min(WORLD_WIDTH,p.x+p.v*Math.min(now-p.at,MOB_EXTRAPOLATE_MS)));e.x+=(target-e.x)*k;}
+}
 function publishWorld(now,force=false){
   const key=currentArena();
-  if(!owns()||!key||(!force&&now-lastWorld<100))return;
+  if(!owns()||!key||(!force&&now-lastWorld<WORLD_EVERY_MS))return;
   lastWorld=now;
   const world=enemies.slice(0,24).map(e=>{identify(e);return {...rebase(copy(e),-clock),mpCredit:[...(participants.get(e.mpId)||[])]};});
   const msg={t:'arena-world',key,epoch,seq:++seq,enemies:world};if(isRaidArea()&&raidState)Object.assign(msg,{raidWave:raidState.wave,raidCleared:raidState.cleared,raidReady:raidPartyReady(),raidFirst:!!raidState.firstPending,raidStarted:!!raidState.lobbyStarted,raidPresent:raidPresentIds.slice(0,MAX_PLAYERS),raidDelay:raidState.waveAt===null?0:Math.min(5,Math.max(0,raidState.waveAt-clock))});

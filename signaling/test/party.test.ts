@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { PARTY_RATE_BURST } from "../src/party-protocol";
 
 const VERSION = "1.12.99";
 type M = Record<string, any>;
@@ -352,7 +353,7 @@ describe("party: limits", () => {
   it("disconnects a socket that floods", async () => {
     const { players } = await party(2);
     const [a, b] = players as [Client, Client];
-    for (let i = 0; i < 200; i++) a.state(0, { s: i });
+    for (let i = 0; i < PARTY_RATE_BURST * 2; i++) a.state(0, { s: i });
     expect(await a.until("error")).toMatchObject({ code: "rate" });
     expect((await b.until("roster")).members).toHaveLength(1);
   });

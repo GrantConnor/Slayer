@@ -35,7 +35,7 @@ The creator joins its own party like everyone else and starts as the leader.
 - Up to 4 players. Every player must run the same game version as the party's creator.
 - The leader picks the destination. If the leader leaves, the others stay and the next player becomes leader.
 - One player per encounter owns the monster simulation. When the owner leaves, the room hands it on to the next player.
-- Rate limit: 60 messages/s per socket, bursts up to 120. Messages are JSON, at most 16 KB.
+- Rate limit: 100 messages/s per socket, bursts up to 200. An encounter owner sends about 45 (monsters 20 Hz, own position 20 Hz, hits). Messages are JSON, at most 16 KB.
 - A party code nobody joins within 60 s is released.
 
 ## Changing the server

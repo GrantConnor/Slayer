@@ -13,9 +13,9 @@ export const PARTY_PROTOCOL = 2;
 export const PARTY_GAME_ID = "slayer-hub";
 export const PARTY_MAX_PLAYERS = 4;
 export const PARTY_MAX_MESSAGE_BYTES = 16 * 1024;
-/** Token bucket per socket. An encounter owner sends ~25 messages/s (world 10 Hz, state 15 Hz, hits). */
-export const PARTY_RATE_PER_SECOND = 60;
-export const PARTY_RATE_BURST = 120;
+/** Token bucket per socket. An encounter owner sends ~45 messages/s (world 20 Hz, state 20 Hz, hits and splats). */
+export const PARTY_RATE_PER_SECOND = 100;
+export const PARTY_RATE_BURST = 200;
 /** A party created over HTTP must see its first player within this window, or the code is released. */
 export const UNCLAIMED_PARTY_MS = 60_000;
 /** Sockets allowed beyond the player cap, for clients that have not said hello yet. */
