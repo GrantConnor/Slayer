@@ -101,13 +101,20 @@ async function run() {
   check(!(await js('inv.hidden')), 'I opens inventory');
   await key('Escape', 'Escape', 27);
 
-  // Party controls live in the bar.
-  const host = await rect('#partyHost');
-  check(host && bar && host.y >= bar.y && host.b <= bar.b, 'Host party button inside the bar');
+  // Party controls live in a popover off the bar.
+  check(!(await shown('#partyHost')), 'party controls hidden until the Party button is clicked');
+  await click('[data-hud=party]');
+  check(await shown('.hudPop[data-pop=party] #partyHost') && await shown('#partyCodeInput') && await shown('#partyJoin'), 'Party popover shows Host, room code and Join');
+  await click('#partyCodeInput');
+  await key('KeyI', 'i', 73);
+  check(await js('inv.hidden') && await shown('.hudPop[data-pop=party]'), 'typing in the room code box does not trigger hotkeys or close the popover');
+  await key('Escape', 'Escape', 27);
+  await click('[data-hud=party]');
+  check(!(await shown('.hudPop[data-pop=party]')), 'Party button closes its popover');
 
   // The bar stays one row from the 960px minimum window up, compacting as it narrows.
   const labelShown = () => js(`getComputedStyle(document.querySelector('[data-hud=log] .hudLabel')).display !== 'none'`);
-  for (const [width, labels] of [[1600, true], [1440, false], [1199, false], [960, false]]) {
+  for (const [width, labels] of [[1600, true], [1440, true], [1199, true], [1049, true], [960, true]]) {
     await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: false});
     await sleep(300);
     const r = await rect('#hotkeyLegend');
