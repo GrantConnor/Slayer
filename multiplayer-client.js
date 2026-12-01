@@ -327,7 +327,7 @@ function drawRemotePet(a,b,renderAt){
   if(moving&&b.at>a.at)px+=(b.petX-a.petX)*Math.max(0,Math.min(1,(renderAt-a.at)/(b.at-a.at)));
   const row=rows[moving?1:0]||rows[0],frameIndex=Math.floor(clock*(moving?9:4))%row.length,im=row[frameIndex];if(!im?.naturalWidth)return;
   const height=(monsterConfig[a.pet]?.[7]||150)*.25,width=height*im.naturalWidth/im.naturalHeight;
-  g.save();g.translate(px,floor);g.scale(face*(bossMeta[a.pet]?.flip?-1:1),1);const repaired=a.pet==="Wildy Wyrm"&&!moving?repairedMonsterSprite(a.pet,0,row,frameIndex,im):null;if(repaired){const rw=width*repaired.width/repaired.originalWidth,rh=height*repaired.height/repaired.originalHeight;g.drawImage(repaired.image,-rw/2,-rh,rw,rh);}else g.drawImage(im,-width/2,-height,width,height);g.restore();
+  g.save();g.translate(currentBiome===10?descentClamp(px,25):px,raidGround());g.scale(face*(bossMeta[a.pet]?.flip?-1:1),1);const repaired=a.pet==="Wildy Wyrm"&&!moving?repairedMonsterSprite(a.pet,0,row,frameIndex,im):null;if(repaired){const rw=width*repaired.width/repaired.originalWidth,rh=height*repaired.height/repaired.originalHeight;g.drawImage(repaired.image,-rw/2,-rh,rw,rh);}else g.drawImage(im,-width/2,-height,width,height);g.restore();
 }
 function showRemoteDamage(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#fff',tint:msg.tint==='normal'?undefined:msg.tint});}
 function showRemoteHeal(msg){if(msg.from!==session?.you&&members.has(msg.from)&&msg.biome===currentBiome)splats.push({x:msg.x,y:msg.y,t:clock,text:msg.amount,color:'#FFE7A3',tint:'healingItem'});}
@@ -375,6 +375,7 @@ window.slayerParty = {
   remoteSeen(){return [...members].filter(([id,m])=>id!==session?.you&&m.samples.length>0).map(([,m])=>m.name);},
   raidPresence(){if(!session)return 'Players present: 1/1';return 'Players present: '+raidPresentIds.length+'/'+raidPartyIds.size;},
   raidOwner(){return !session||owns();},
+  raidLeader(){return !session||isLeader();},
   raidReady(){return !session||raidPartyReady();},
   raidTransition(){if(isLeader())arenaFrame(performance.now());},
   raidAbort(){if(session&&isRaidArea())requestRaidAbort();},
@@ -513,9 +514,9 @@ function receiveArena(msg){
     owner=msg.owner;epoch=msg.epoch;seq=received=idCounter=lastWorld=0;ready=true;
     participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
     if(owns()){
-      if(!wasReady||!enemies.length)originalSpawn();
+      if(!enemies.length||(!wasReady&&currentBiome!==11))originalSpawn();
       for(const e of enemies){delete e.mpId;identify(e);}
-    }else if(!wasReady){enemies=[];enemy=null;}
+    }else if(!wasReady&&currentBiome!==11){enemies=[];enemy=null;}
     return;
   }
   if(!ready||msg.epoch!==epoch)return;
@@ -529,10 +530,10 @@ function receiveArena(msg){
       if(e){for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
       else fresh.push(data);
     }
-    enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:null;renderRaidLobby();}
+    enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:currentBiome===10&&msg.raidCleared?(raidState.waveAt??clock):null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
     const e=enemies.find(e=>validEnemy(e)&&e.mpId===msg.enemy&&e.hp>0),sample=members.get(msg.from)?.samples.at(-1);
-    if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(sample.x-e.x)>450)||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(sample.y)>100))return;
+    if(!e||!sample||sample.biome!==currentBiome||sample.x<=safeX||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(sample.x-e.x)>450)||(!(msg.reflection&&isRangedBoss(e))&&Math.abs(raidCombatHeight(sample.y))>100))return;
     const key=msg.from+'|'+msg.enemy+(msg.reflection?'|reflection':''),now=performance.now();
     if(!msg.reflection&&now-(hitTimes.get(key)??-10000)<100)return;
     hitTimes.set(key,now);
@@ -613,7 +614,7 @@ function arenaFrame(now){
     seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
     arenaKey=key;owner=epoch='';ready=false;received=seq=idCounter=0;arenaCredit.clear();
     participants.clear();hitTimes.clear();shadow=[];shadowVersion=-1;
-    if(key){enemies=[];enemy=null;}
+    if(key&&currentBiome!==11){enemies=[];enemy=null;}
     sendArena({t:'arena-enter',key,raid:raidKey(key),prepare:Number(key.split('|')[0])===7&&!raidState?.lobbyStarted});
   }
   renderRaidLobby();publishWorld(now);
@@ -629,6 +630,7 @@ function publishWorld(now,force=false){
 spawnEnemy=function(){if(session&&currentArena())return;return originalSpawn();};
 resolvePlayerCollision=function(){if(session&&deathLocked&&currentArena()){x=Math.min(x,safeX-1);return;}if(follows()){x=treeSentinelBoundary(qbdPlayerBoundary(x));return;}return originalCollision();};
 updateEnemies=function(dt){
+  if(raidFadeLocked())return;
   if(session&&deathLocked&&currentArena())return;
   if(session&&isRaidArea()&&!raidPartyReady())return;
   if(!session||!currentArena()||owns())return originalUpdate(dt);
@@ -683,7 +685,7 @@ clickNexPrison=function(event){
 };
 combatAttack=function(){
   if(!session||!currentArena())return originalAttack();
-  if(deathLocked||!ready||arenaKey!==currentArena()||(isRaidArea()&&!raidPartyReady()))return false;
+  if(raidFadeLocked()||deathLocked||!ready||arenaKey!==currentArena()||(isRaidArea()&&!raidPartyReady()))return false;
   // Player avatars are render-only and must never enter the combat target array.
   if(owns())for(const e of enemies)if(Object.hasOwn(monsterConfig,e.name))identify(e);
   enemies=enemies.filter(e=>validEnemy(e)&&e.mpId.startsWith('npc:'+epoch+':'));
