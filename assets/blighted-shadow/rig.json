@@ -1,0 +1,115 @@
+{
+  "coordinates": "Screen left/right. Pixel pivots measured from cropped top left. Torso pivot is upper chest, head pivot is neck, arm pivots are shoulders.",
+  "sprites": {
+    "torso": {
+      "pivotPx": [
+        200,
+        133
+      ],
+      "sizePx": [
+        400,
+        483
+      ]
+    },
+    "head": {
+      "pivotPx": [
+        162,
+        389
+      ],
+      "sizePx": [
+        299,
+        439
+      ]
+    },
+    "arm-right-idle": {
+      "pivotPx": [
+        54,
+        103
+      ],
+      "sizePx": [
+        417,
+        457
+      ]
+    },
+    "arm-left-idle": {
+      "pivotPx": [
+        362,
+        103
+      ],
+      "sizePx": [
+        417,
+        457
+      ]
+    },
+    "arm-right-raised": {
+      "pivotPx": [
+        50,
+        301
+      ],
+      "sizePx": [
+        437,
+        404
+      ]
+    },
+    "arm-left-raised": {
+      "pivotPx": [
+        386,
+        301
+      ],
+      "sizePx": [
+        437,
+        404
+      ]
+    },
+    "arm-right-reach": {
+      "pivotPx": [
+        56,
+        118
+      ],
+      "sizePx": [
+        436,
+        469
+      ]
+    },
+    "arm-left-reach": {
+      "pivotPx": [
+        379,
+        118
+      ],
+      "sizePx": [
+        436,
+        469
+      ]
+    },
+    "arm-right-slam": {
+      "pivotPx": [
+        53,
+        116
+      ],
+      "sizePx": [
+        447,
+        451
+      ]
+    },
+    "arm-left-slam": {
+      "pivotPx": [
+        393,
+        116
+      ],
+      "sizePx": [
+        447,
+        451
+      ]
+    },
+    "landing-shadow": {
+      "pivotPx": [
+        160,
+        17
+      ],
+      "sizePx": [
+        320,
+        34
+      ]
+    }
+  }
+}

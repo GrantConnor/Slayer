@@ -482,7 +482,7 @@ function receiveArena(msg){
       if(!msg.raidJoin){if(isRaidArea())raidLeave(ended);return;}
       const i=Number(msg.key.split('|')[0]),expected=msg.key,activeSession=session;
       if(currentArena()===expected)return;
-      void raidAssets().then(ok=>{if(session!==activeSession||hostDestination!==expected)return;if(!ok||slayerLevel<50||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(i,!isRaidArea()))arenaFrame(performance.now());});
+      void raidAssets().then(ok=>{if(session!==activeSession||hostDestination!==expected)return;if(!ok||(i!==12&&slayerLevel<50)||hp<=0){portalNotice(raidAssetError||'Raid entry requires level 50 and a living character.');return;}if(raidEnter(i,!isRaidArea()))arenaFrame(performance.now());});
       return;
     }
     if(isRaidArea()){raidLeave(ended);return;}
@@ -529,8 +529,8 @@ function receiveArena(msg){
     for(const wire of msg.enemies){
       if(!wire.mpId.startsWith('npc:'+epoch+':'))continue;
       const data=rebase(copy(wire),clock),e=old.get(data.mpId);observeFarmingDamage(data);
-      if(e){const shown=e.x;for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);trackMob(e,shown);fresh.push(e);}
-      else{trackMob(data);fresh.push(data);}
+      if(e){const shown=e.x;for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);if(e.name!==BLIGHTED_SHADOW)trackMob(e,shown);fresh.push(e);}
+      else{if(data.name!==BLIGHTED_SHADOW)trackMob(data);fresh.push(data);}
     }
     enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:currentBiome===10&&msg.raidCleared?(raidState.waveAt??clock):null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
@@ -541,6 +541,7 @@ function receiveArena(msg){
     hitTimes.set(key,now);
     if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage,clock,true);return;}
     if(msg.siphon||isNex(e)&&e.nexSpecial)return;
+    if(e.name===BLIGHTED_SHADOW&&shadowPhase(e)!=="exposed")return;
     if(mossyImmune(e))return;const amount=Math.min(e.hp,msg.reflection?mossyDamage(e,msg.damage):e.name==='Mossy Golem'&&!e.mossyCoreUsed?Math.min(msg.damage,Math.max(0,e.hp-Math.ceil(e.max*.25))):msg.damage);
     participate(e,msg.from);creditBossDamage(e,msg.from,amount,msg.defence);e.hp-=amount;interruptRegeneration();if(msg.reflection)showElysianReflection(e,amount);
     // The attacking client's hitsplats arrive through arena-splats.
