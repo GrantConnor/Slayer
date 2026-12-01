@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.61",
+  "version": "1.12.62",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -10,7 +10,8 @@
     "perf": "node scripts/perf.mjs",
     "perf:walk": "node scripts/startup-walk.mjs",
     "party": "node scripts/party.mjs",
-    "test:party": "node scripts/party.mjs --check --players 3 --fresh"
+    "test:party": "node scripts/party.mjs --check --players 3 --fresh",
+    "test:trade": "node scripts/party.mjs --trade"
   },
   "devDependencies": {
     "electron": "39.2.7",

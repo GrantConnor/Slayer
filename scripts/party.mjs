@@ -10,6 +10,11 @@
 //                                  Uses fresh characters: a copied end-game save kills goblins
 //                                  before they can swing, so aggro could not be checked.
 //
+//   npm run test:trade             2 players in the Hub: P1 starts with one Armadyl godsword, P2 with an
+//                                  empty bag. P1 right-clicks P2 and asks to trade, P2 clicks the request in
+//                                  the chat, P1 offers the godsword, both press Accept. Checks the godsword
+//                                  moved in game and in both saves on disk; exits 0 or 1.
+//
 //   npm run party -- --nex         2 players with god mode in a Nex instance, entered through the
 //                                  portal. Nex is kept in her Smoke phase, so her dash comes round
 //                                  every few attacks: watch P2's window to judge how smoothly a
@@ -17,6 +22,7 @@
 //
 // Options: --players N (2-4; default 2, test:party uses 3)
 //          --nex      the Nex dash scenario above (not with --check)
+//          --trade    the trade check above (2 players, copies of your real save, implies --check)
 //          --remote   use the deployed signaling Worker instead of a local `wrangler dev`
 //          --fresh    new characters instead of copies of your real save
 //
@@ -42,7 +48,16 @@ const {values: opts} = parseArgs({options: {
   fresh: {type: 'boolean', default: false},
   check: {type: 'boolean', default: false},
   nex: {type: 'boolean', default: false},
+  trade: {type: 'boolean', default: false},
 }});
+if (opts.trade) {
+  if (opts.nex || opts.fresh || !fs.existsSync(realSave)) {
+    console.error('--trade needs copies of your real save: not with --nex or --fresh, and the save must exist.');
+    process.exit(2);
+  }
+  opts.check = true;
+  opts.players = '2';
+}
 if (opts.nex && opts.check) {
   console.error('--nex is for watching, not a pass/fail check; run it without --check.');
   process.exit(2);
@@ -106,13 +121,14 @@ async function startSignaling() {
 // ---------- game windows ----------
 
 // Writes the profile's save before the game starts, so the name survives reloads.
-function prepareProfile(profile, name) {
+function prepareProfile(profile, name, edit) {
   const dataDir = path.join(appData, 'Slayer Hub-profile-' + profile);
   fs.rmSync(dataDir, {recursive: true, force: true, maxRetries: 5, retryDelay: 200});
   if (opts.fresh || !fs.existsSync(realSave)) return;
   const save = JSON.parse(fs.readFileSync(realSave, 'utf8'));
   save.playerName = name;
   save.musicVolume = 0; // several windows playing music at once is just noise
+  edit?.(save);
   fs.mkdirSync(path.join(dataDir, 'saves'), {recursive: true});
   fs.writeFileSync(path.join(dataDir, 'saves', 'character.json'), JSON.stringify(save, null, 2));
 }
@@ -121,7 +137,7 @@ async function startPlayer(i) {
   const label = i === 0 ? 'P1 host' : `P${i + 1}`;
   const name = `Player ${i + 1}`;
   const profile = `party${i + 1}`;
-  prepareProfile(profile, name);
+  prepareProfile(profile, name, opts.trade ? TRADE_SEEDS[i] : undefined);
   const game = launchGame(profile, {
     keep: true,
     // Windows tile on the main monitor: side by side, or 2x2 for three or four players.
@@ -174,6 +190,12 @@ async function boot(p) {
 
 // Reading game state is fine (to wait and to assert); changing it is not. A bug in the
 // portal, the party panel or targeting must fail the test, not be stepped around.
+
+async function rightClickAt(p, x, y) {
+  await p.cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  await p.cdp.send('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1});
+  await p.cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1});
+}
 
 const KEYS = {KeyA: ['a', 65], KeyD: ['d', 68], KeyE: ['e', 69], Escape: ['Escape', 27], Enter: ['Enter', 13, '\r']};
 async function key(p, type, code) {
@@ -436,6 +458,56 @@ async function checkLeaderLeaves() {
   throw Error(`after the leader left, want exactly one new leader and one monster owner, got ${JSON.stringify(rest.map((p, i) => ({player: p.label, role: diag[i]?.role, owner: diag[i]?.owner})))}`);
 }
 
+// ---------- trade check (--trade) ----------
+
+// Copies of the real save, edited before launch: both in the Hub a little apart, P1 holding only
+// the item and P2 holding nothing, so the trade has room and the result is unambiguous.
+const TRADE_ITEM = 'Armadyl godsword';
+const hubAt = x => ({biome: 0, x, dir: 1, hunt: null});
+const TRADE_SEEDS = [
+  save => Object.assign(save, {inventory: [TRADE_ITEM], inventoryPositions: [0], counts: {}, location: hubAt(760)}),
+  save => Object.assign(save, {inventory: [], inventoryPositions: [], counts: {}, location: hubAt(900)}),
+];
+const bagCount = (p, n) => p.cdp.evaluate(`inventoryItems.filter(v => v === ${JSON.stringify(n)}).length`);
+const savedCount = (p, n) => JSON.parse(fs.readFileSync(path.join(p.game.dataDir, 'saves', 'character.json'), 'utf8')).inventory.filter(v => v === n).length;
+const tradeTile = (scope, n) => `[...document.querySelectorAll(${JSON.stringify(scope + ' .tradeTile:not(.empty)')})].find(b => b.title.startsWith(${JSON.stringify(n + ' ×')}))`;
+const acceptReady = `(() => { const b = document.querySelector('.tradeBtn.accept'); return !!b && !b.disabled; })()`;
+
+async function checkTrade() {
+  const [a, b] = players;
+  const item = JSON.stringify(TRADE_ITEM);
+  if (!(await a.cdp.evaluate(`Object.hasOwn(equipmentCatalog, ${item}) && !slayerGear[${item}]?.stackable`))) throw Error(`${TRADE_ITEM} is no longer a plain equipment item; pick another TRADE_ITEM`);
+  await Promise.all(players.map(p => waitFor(p, 'not standing in the Hub', 'currentBiome === 0 && hp > 0')));
+  const start = {p1: await bagCount(a, TRADE_ITEM), p2: await bagCount(b, TRADE_ITEM), p2Bag: await b.cdp.evaluate('inventoryItems.length')};
+  if (start.p1 !== 1 || start.p2 !== 0 || start.p2Bag !== 0) throw Error(`seeded bags are wrong: ${JSON.stringify(start)}`);
+
+  // P1 right-clicks P2's figure and picks "Trade with Player 2". P2 stands still, so P1 draws them
+  // where P2's own window has them; the click maps world to screen the way trading.js maps it back.
+  const [bx, by] = await b.cdp.evaluate('[x, y]');
+  const at = await a.cdp.evaluate(`(() => { const r = c.getBoundingClientRect(); return [r.left + ${bx} * r.width / c.width, r.top + (floor - ${by} - 100) * r.height / c.height]; })()`);
+  await rightClickAt(a, at[0], at[1]);
+  await waitFor(a, 'right-clicking P2 did not open the trade menu', `!!document.querySelector('.tradeMenu')`);
+  await clickElement(a, `[...document.querySelectorAll('.tradeMenu button')].find(x => x.textContent === ${JSON.stringify('Trade with ' + b.name)})`, 'Trade with button');
+
+  // P2 clicks the request line in the chat.
+  const request = `document.querySelector('#sessionHistory .tradeRequest[role=button]')`;
+  await waitFor(b, 'no trade request arrived in the chat', `!!${request}`);
+  await clickElement(b, request, 'trade request line');
+  await Promise.all(players.map(p => waitFor(p, 'the trade window did not open', `!!document.querySelector('.tradeOverlay .tradePanel')`)));
+
+  // P1 left-clicks the item in their inventory grid (offer 1); P2 must see it in P1's offer.
+  await clickElement(a, tradeTile('.tradeInventory', TRADE_ITEM), `${TRADE_ITEM} in the trade inventory`);
+  await waitFor(a, 'the offer did not come back from the room', `!!(${tradeTile('.tradeColumn:first-child', TRADE_ITEM)}) && ${acceptReady}`);
+  await waitFor(b, `P1's offer never showed the ${TRADE_ITEM}`, `!!(${tradeTile('.tradeColumn:last-child', TRADE_ITEM)}) && ${acceptReady}`);
+
+  for (const p of players) await clickElement(p, `document.querySelector('.tradeBtn.accept')`, 'Accept button');
+  const done = `!document.querySelector('.tradeOverlay') && [...sessionHistory.children].some(l => l.textContent.startsWith('Trade completed with '))`;
+  await Promise.all(players.map(p => waitFor(p, 'the trade did not complete', done)));
+
+  const after = {p1: await bagCount(a, TRADE_ITEM), p2: await bagCount(b, TRADE_ITEM), p1Saved: savedCount(a, TRADE_ITEM), p2Saved: savedCount(b, TRADE_ITEM)};
+  if (after.p1 !== 0 || after.p2 !== 1 || after.p1Saved !== 0 || after.p2Saved !== 1) throw Error(`the ${TRADE_ITEM} did not move from P1 to P2: ${JSON.stringify(after)}`);
+}
+
 // ---------- run ----------
 
 async function shutdown(code) {
@@ -451,6 +523,10 @@ async function shutdown(code) {
   if (failures.length) {
     console.error(`PARTY TEST FAILED (${secs} s), ${failures.length} problem(s):\n` + failures.map(f => '  ' + f).join('\n'));
     process.exit(1);
+  }
+  if (opts.trade) {
+    console.log(`Trade test passed (${secs} s): Player 1 traded one ${TRADE_ITEM} to Player 2 through the trade window; it left P1's bag and arrived in P2's, in game and in both saves on disk.`);
+    process.exit(0);
   }
   console.log(`Party test passed (${secs} s): ${count} players formed a party, saw each other move, entered the host's ${INSTANCE.target} instance and all landed hits (credited damage: ${Object.entries(fightDamage).map(([n, d]) => `${n} ${d}`).join(', ')}), and the leader leaving passed leadership and the instance on.`);
   process.exit(0);
@@ -492,7 +568,10 @@ try {
   players.sort((a, b) => a.label.localeCompare(b.label));
   await Promise.all(players.map(boot));
   const {code, ms} = await formParty();
-  if (opts.check) {
+  if (opts.trade) {
+    await checkPositions();
+    await checkTrade();
+  } else if (opts.check) {
     await checkPositions();
     fightDamage = await checkInstance();
     await checkLeaderLeaves();
