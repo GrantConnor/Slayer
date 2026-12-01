@@ -396,7 +396,7 @@ window.slayerParty = {
   engagedEnemies(live){if(!owns())return null;const groups=new Map();for(const e of live){const t=selectTarget(e,false);if(!t)continue;const d=Math.abs(e.x-t.x),list=groups.get(t.id)??[];list.push({e,d,retaliating:t.id===session.you&&e===retaliationTarget&&d<=targetRange(e)});groups.set(t.id,list);}const out=[];for(const [id,list] of groups){list.sort((a,b)=>((b.e.hitAt>0)-(a.e.hitAt>0))||(Number(b.retaliating)-Number(a.retaliating))||a.d-b.d);out.push(...list.slice(0,targetLimit(id===session.you?undefined:members.get(id)?.appearance?.weapon||'')).map(v=>v.e));}return out;},
   attacksOnMe(){return attacksOnMe;},
   enemyImpact(e,smashing,guthanSpecial){if(!owns())return true;identify(e);const ranged=isRangedBoss(e),single=!ranged&&!smashing&&!guthanSpecial&&e.anim!==5;const target=single?selectTarget(e,true):null;e.mpTarget=target?.id||null;if(single&&!target)return false;if(e.mpTarget===session.you)attacksOnMe++;sendArena({t:'arena-impact',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock),smashing,guthanSpecial});return hp>0&&x>safeX&&(!e.mpTarget||e.mpTarget===session.you);},
-  reflectDamage(e,amount){if(!session||!currentArena())return false;const local=enemies.find(v=>v.mpId===e.mpId);if(!local||local.hp<=0)return true;if(owns()){const d=Math.min(local.hp,amount);participate(local,session.you);creditBossDamage(local,session.you,d);local.hp-=d;showElysianReflection(local,d);if(!local.hp)finishEnemyKill(local);}else sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:local.mpId,damage:Math.min(1000000,amount),defence:totals(local)[1],reflection:true});return true;},
+  reflectDamage(e,amount){if(!session||!currentArena())return false;const local=enemies.find(v=>v.mpId===e.mpId);if(!local||local.hp<=0)return true;if(owns()){const d=Math.min(local.hp,mossyDamage(local,amount));if(!d)return true;participate(local,session.you);creditBossDamage(local,session.you,d);local.hp-=d;showElysianReflection(local,d);if(!local.hp)finishEnemyKill(local);}else sendArena({t:'arena-hit',key:arenaKey,epoch,enemy:local.mpId,damage:Math.min(1000000,amount),defence:totals(local)[1],reflection:true});return true;},
   specialEnd(e){if(owns()&&e.nexSpecial&&clock>=e.nexSpecial.ends){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   sharedIce(){return !!session&&!!currentArena();},
   announceUnique(e,item,count){if(!session||!ready||!currentArena()||deathLocked||!e.boss||!isNpcId(e.mpId))return;sendArena({t:'arena-unique',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:e.mpId,boss:e.name,item,count});},
@@ -450,7 +450,7 @@ const owns=()=>!!session&&ready&&owner===session.you&&arenaKey===currentArena();
 const follows=()=>!!session&&!!currentArena()&&!owns();
 const copy=e=>JSON.parse(JSON.stringify(e,(k,v)=>k==='ach'||k==='pbInvalid'?undefined:v));
 function validHitDebuffs(d){return d===undefined||!!d&&typeof d==='object'&&!Array.isArray(d)&&Object.keys(d).every(k=>['poison','stun','breakPower','breakDuration','weaken'].includes(k))&&int(d.poison,0,3)&&[0,3].includes(d.stun)&&[0,30].includes(d.weaken)&&[[0,0],[.3,90],[.4,90],[.5,90]].some(([power,duration])=>d.breakPower===power&&d.breakDuration===duration);}
-const times=new Set(['animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted','treeRootNext']);
+const times=new Set(['mossyNext','animStart','nextAttack','hitAt','deadAt','smashAt','lastAttack','stunUntil','breakUntil','weakenUntil','at','ends','chargeAt','bleedStart','next','fightStarted','treeRootNext']);
 function rebase(e,offset){
   function walk(o){if(!o||typeof o!=='object')return;for(const k of Object.keys(o)){
     if(times.has(k)&&typeof o[k]==='number'&&(o[k]!==0||k==='animStart'||k==='deadAt'||k==='at'||k==='fightStarted'))o[k]+=offset;
@@ -541,7 +541,7 @@ function receiveArena(msg){
     hitTimes.set(key,now);
     if(nexSiphoning(e)){nexSiphonHeal(e,msg.damage,clock,true);return;}
     if(msg.siphon||isNex(e)&&e.nexSpecial)return;
-    const amount=Math.min(e.hp,msg.damage);
+    const amount=Math.min(e.hp,msg.reflection?mossyDamage(e,msg.damage):msg.damage);
     participate(e,msg.from);creditBossDamage(e,msg.from,amount,msg.defence);e.hp-=amount;interruptRegeneration();if(msg.reflection)showElysianReflection(e,amount);
     // The attacking client's hitsplats arrive through arena-splats.
     if(e.hp===0)finishEnemyKill(e);

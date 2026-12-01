@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.52",
+  "version": "1.12.53",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -47,6 +47,9 @@
       "wallowing-depths.png",
       "tree-sentinel-png.png",
       "mossy-golem.png",
+      "mossy-crystal.gif",
+      "mossy-rock.png",
+      "gravitational-core.gif",
       "dungeon-mob.png",
       "root-attack.gif",
       "package.json"
