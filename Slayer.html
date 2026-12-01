@@ -1137,12 +1137,12 @@ function updateEnemies(dt){if(raidFadeLocked())return;if(currentBiome!==6||hp<=0
 
 // Repair legacy extracted animation cells without altering the source PNGs or combat geometry.
 // Crop boundaries are in original PNG coordinates; right-hand spill belongs to the next pose.
+// Ice Troll frames have these repairs baked into their PNGs and need no entry here.
 const repairedMonsterFrames=new WeakMap();
 const legacyAnimationRepairs={
  // Idle frame 5 contains a detached strip from the neighbouring source sprite.
  'Wildy Wyrm':{0:{only:[4],left:32,preserveY:true}},
  'Basilisk':{4:{cuts:[220,208,208,190,168,158,153,157,178,220],seams:[0,0,208,208,190,168,158,153,157,178],edge:220,left:16}},
- 'Ice Troll':{0:{bottom:[122,122,122,122,122,122]},4:{cuts:[170,127,115,110,101,105,112,125,142,151,170,170],seams:[0,0,127,115,110,101,105,112,125,142,151,0],edge:170,left:0}},
  'Rune Dragon':{3:{bottom:[107,107,107,107]}},
  'Hill Titan':{3:{bottom:[288,282,342,342,342,342,342,342]},4:{bottom:[271,267,264,260,342,342,342,342],tops:[310,310,0,0,0,0,0,0]}}
 };
