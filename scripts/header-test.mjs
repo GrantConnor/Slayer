@@ -105,13 +105,17 @@ async function run() {
   const host = await rect('#partyHost');
   check(host && bar && host.y >= bar.y && host.b <= bar.b, 'Host party button inside the bar');
 
-  // Narrow window: the bar wraps and nothing spills off screen.
-  await cdp.send('Emulation.setDeviceMetricsOverride', {width: 1100, height: 800, deviceScaleFactor: 1, mobile: false});
-  await sleep(300);
-  const narrow = await rect('#hotkeyLegend');
-  const spill = await js(`[...document.querySelectorAll('#hotkeyLegend button, #hotkeyLegend input')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1).length`);
-  check(narrow && narrow.h > 60, 'bar wraps at 1100px');
-  check(spill === 0, `${spill} bar controls past the right edge at 1100px`);
+  // The bar stays one row from the 960px minimum window up, compacting as it narrows.
+  const labelShown = () => js(`getComputedStyle(document.querySelector('[data-hud=log] .hudLabel')).display !== 'none'`);
+  for (const [width, labels] of [[1600, true], [1440, false], [1199, false], [960, false]]) {
+    await cdp.send('Emulation.setDeviceMetricsOverride', {width, height: 800, deviceScaleFactor: 1, mobile: false});
+    await sleep(300);
+    const r = await rect('#hotkeyLegend');
+    const spill = await js(`[...document.querySelectorAll('#hotkeyLegend button, #hotkeyLegend input')].filter(e => e.getClientRects().length && e.getBoundingClientRect().right > innerWidth + 1).length`);
+    check(r && r.h <= 64, `bar is one row at ${width}px (${r && r.h}px tall)`);
+    check(spill === 0, `${spill} bar controls past the right edge at ${width}px`);
+    check((await labelShown()) === labels, `book button labels ${labels ? 'shown' : 'hidden'} at ${width}px`);
+  }
   await cdp.send('Emulation.clearDeviceMetricsOverride');
 }
 
