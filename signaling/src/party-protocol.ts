@@ -20,6 +20,12 @@ export const PARTY_RATE_BURST = 120;
 export const UNCLAIMED_PARTY_MS = 60_000;
 /** Sockets allowed beyond the player cap, for clients that have not said hello yet. */
 export const PENDING_SLACK = 2;
+export const PARTY_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+export const PARTY_CODE_LENGTH = 6;
+export const partyCodeSchema = z
+  .string()
+  .length(PARTY_CODE_LENGTH)
+  .regex(new RegExp(`^[${PARTY_CODE_ALPHABET}]+$`));
 
 const id = z.string().min(1).max(64);
 const version = z.string().min(1).max(64);

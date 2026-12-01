@@ -9,7 +9,7 @@ function serveGame(request){
     const url=new URL(request.url);
     if(url.hostname!=='game'||url.username||url.password||url.port||request.method!=='GET')return new Response(null,{status:403});
     const name=decodeURIComponent(url.pathname).slice(1);
-    if(!RAID_ASSET_FILES.has(name)&&name!=='Slayer.html'&&name!=='Loading.gif'&&name!=='multiplayer-client.js'&&name!=='trading.js'&&name!=='player-rig.js'&&!/^netcode\/(index|signaling-client|peer|limits|result|party-client)\.js$/.test(name)&&name!=='assets/smash-ground.gif'&&!/^assets\/music\/(sea-shanty-2|al-kharid|newbie-melody|morytania|mirror-b|parade|crystal-sword)\.mp3$/.test(name)&&!/^assets\/[a-z0-9/.-]+\.(png|webp)$/.test(name))return new Response(null,{status:404});
+    if(!RAID_ASSET_FILES.has(name)&&name!=='Slayer.html'&&name!=='Loading.gif'&&name!=='multiplayer-client.js'&&name!=='trading.js'&&name!=='player-rig.js'&&!/^netcode\/(result|party-client)\.js$/.test(name)&&name!=='assets/smash-ground.gif'&&!/^assets\/music\/(sea-shanty-2|al-kharid|newbie-melody|morytania|mirror-b|parade|crystal-sword)\.mp3$/.test(name)&&!/^assets\/[a-z0-9/.-]+\.(png|webp)$/.test(name))return new Response(null,{status:404});
     if(name.split('/').some(part=>!part||part==='.'||part==='..'))return new Response(null,{status:403});
     const target=path.resolve(__dirname,name);
     if(!target.startsWith(path.resolve(__dirname)+path.sep))return new Response(null,{status:403});

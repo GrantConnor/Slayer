@@ -65,11 +65,8 @@ async function startSignaling() {
   const wrangler = path.join(root, 'signaling', 'node_modules', 'wrangler', 'bin', 'wrangler.js');
   if (!fs.existsSync(wrangler)) throw Error('signaling/ is not installed. Run `npm ci --prefix signaling` once, then try again.');
   const port = await freePort();
-  // No TURN secrets in the environment: the local server hands out STUN only, which a same-PC link never needs.
-  const env = {...process.env};
-  delete env.TURN_USERNAME; delete env.TURN_CREDENTIAL;
   const child = spawn(process.execPath, [wrangler, 'dev', '--port', String(port), '--ip', '127.0.0.1', '--log-level', 'warn'], {
-    cwd: path.join(root, 'signaling'), env, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: path.join(root, 'signaling'), stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   child.stdout.on('data', d => { output += d; });
@@ -87,8 +84,8 @@ async function startSignaling() {
   const url = `http://127.0.0.1:${port}`;
   const end = Date.now() + 60_000;
   while (Date.now() < end && !exited) {
-    // Any HTTP answer means the Worker is up (a GET on /rooms is refused with 404 or 405).
-    if (await fetch(url + '/rooms').then(() => true, () => false)) return {url, stop};
+    // Any HTTP answer means the Worker is up (a GET on /parties is refused with 405).
+    if (await fetch(url + '/parties').then(() => true, () => false)) return {url, stop};
     await sleep(250);
   }
   stop();
