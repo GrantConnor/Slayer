@@ -29,7 +29,7 @@ const $ = (/** @type {string} */ id) => /** @type {HTMLElement} */ (document.get
 const ui = {
   offline: $('partyOffline'), online: $('partyOnline'), host: /** @type {HTMLButtonElement} */ ($('partyHost')),
   join: /** @type {HTMLButtonElement} */ ($('partyJoin')), codeInput: /** @type {HTMLInputElement} */ ($('partyCodeInput')),
-  code: $('partyCode'), copy: $('partyCopy'), members: $('partyMembers'), leave: $('partyLeave'), status: $('partyStatus'),
+  code: $('partyCode'), copy: $('partyCopy'), members: $('partyMembers'), leave: $('partyLeave'), status: $('partyStatus'), count: $('partyCount'),
 };
 
 /**
@@ -775,6 +775,7 @@ function render() {
   ui.offline.hidden = !!session;
   ui.online.hidden = !session;
   ui.host.disabled = ui.join.disabled = ui.codeInput.disabled = busy || !version;
+  ui.count.textContent = session ? String(members.size) : '';
   if (!session) return;
   ui.code.textContent = session.code;
   ui.members.replaceChildren();

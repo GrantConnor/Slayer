@@ -1,11 +1,12 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.63",
+  "version": "1.12.64",
   "main": "main.js",
   "private": true,
   "scripts": {
     "start": "electron .",
     "test:launch": "node scripts/launch-test.mjs",
+    "test:header": "node scripts/header-test.mjs",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "perf": "node scripts/perf.mjs",
     "perf:walk": "node scripts/startup-walk.mjs",
