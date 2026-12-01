@@ -3,7 +3,7 @@ const path=require('node:path'),fs=require('node:fs');
 const {pathToFileURL}=require('node:url');
 const {setupUpdater}=require('./updater');
 protocol.registerSchemesAsPrivileged([{scheme:'slayer',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
-const RAID_ASSET_FILES=new Set(["jungle-entrance.png","temple-entrance.png","entrance-hall.png","the-descent.png","the-descent-platform.png","wallowing-depths.png","tree-sentinel-png.png","mossy-golem.png","mossy-crystal.gif","mossy-rock.png","dungeon-mob.png","root-attack.gif"]);
+const RAID_ASSET_FILES=new Set(["auto-seller-3000.png","jungle-entrance.png","temple-entrance.png","entrance-hall.png","the-descent.png","the-descent-platform.png","wallowing-depths.png","tree-sentinel-png.png","mossy-golem.png","mossy-crystal.gif","mossy-rock.png","dungeon-mob.png","root-attack.gif"]);
 function serveGame(request){
   try {
     const url=new URL(request.url);

@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.64",
+  "version": "1.12.65",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -49,6 +49,7 @@
       "wallowing-depths.png",
       "tree-sentinel-png.png",
       "mossy-golem.png",
+      "auto-seller-3000.png",
       "mossy-crystal.gif",
       "mossy-rock.png",
       "dungeon-mob.png",
