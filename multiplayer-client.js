@@ -392,6 +392,11 @@ window.slayerParty = {
   treeDismountImpact(e){if(owns()&&e.treeDismount){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   treeWrathImpact(e){if(owns()&&e.treeWrath){identify(e);sendArena({t:'arena-special-end',key:arenaKey,epoch,id:crypto.randomUUID(),enemy:rebase(copy(e),-clock)});}},
   bossCombatTarget(e){if(!owns())return null;return selectTarget(e,false);},
+  shadowTargetX(id){
+    if(id===session?.you)return x;
+    const sample=members.get(id)?.samples.at(-1);
+    if(sample?.biome===currentBiome&&sample.health>0&&performance.now()-sample.at<2000)return sample.x;
+  },
   combatTarget(e){return owns()?selectTarget(e,false):null;},
   engagedEnemies(live){if(!owns())return null;const groups=new Map();for(const e of live){const t=selectTarget(e,false);if(!t)continue;const d=Math.abs(e.x-t.x),list=groups.get(t.id)??[];list.push({e,d,retaliating:t.id===session.you&&e===retaliationTarget&&d<=targetRange(e)});groups.set(t.id,list);}const out=[];for(const [id,list] of groups){list.sort((a,b)=>((b.e.hitAt>0)-(a.e.hitAt>0))||(Number(b.retaliating)-Number(a.retaliating))||a.d-b.d);out.push(...list.slice(0,targetLimit(id===session.you?undefined:members.get(id)?.appearance?.weapon||'')).map(v=>v.e));}return out;},
   attacksOnMe(){return attacksOnMe;},
