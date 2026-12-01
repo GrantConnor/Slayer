@@ -7,6 +7,8 @@
 //                                  the leader opens an instance from the Nexus portal, the others
 //                                  join it and everyone's hits land, then the
 //                                  leader leaves and the others carry on under a new leader; exits 0 or 1
+//                                  Uses fresh characters: a copied end-game save kills goblins
+//                                  before they can swing, so aggro could not be checked.
 //
 // Options: --players N (2-4; default 2, test:party uses 3)
 //          --remote   use the deployed signaling Worker instead of a local `wrangler dev`
@@ -340,20 +342,34 @@ async function fightAt(p, spot) {
   }
 }
 
-// 1. Each player alone steps into the aggro zone for 15 s, then back to the safe zone; the
-//    goblins must attack them (not just the encounter owner).
+// Stands at world x `spot` without attacking until a goblin swings at this player, or
+// FIGHT_MS passes. Not attacking matters: a strong copied character (a scythe reaches
+// 220 px) kills every goblin on its way in, before it is close enough to swing.
+async function awaitAggro(p, spot) {
+  await walkTo(p, 'the aggro zone', String(spot), '15');
+  const before = await p.cdp.evaluate('window.slayerParty.attacksOnMe()');
+  const seen = [];
+  const end = Date.now() + FIGHT_MS;
+  while (Date.now() < end) {
+    if (await p.cdp.evaluate('window.slayerParty.attacksOnMe()') > before) return;
+    seen.push(await p.cdp.evaluate(`(() => { const eng = engagedEnemies(); return Math.round(clock) + 's x' + Math.round(x) + ' [' + enemies.filter(e => e.hp > 0).map(e => Math.round(e.x) + (eng.includes(e) ? 'E' : '') + (e.hitAt > 0 ? 'S' : '')).join(' ') + ']'; })()`));
+    await sleep(500);
+  }
+  throw Error(`${p.label}: no goblin attacked them in ${FIGHT_MS / 1000} s alone (owner ${await p.cdp.evaluate('window.slayerParty.raidOwner()')}; goblins, E = engaged, S = swinging: ${seen.filter((_, i) => i % 4 === 0).join(', ')})`);
+}
+
+// 1. Each player alone steps into the aggro zone (everyone else in the safe zone): a goblin
+//    must attack them, not just the encounter owner. Then they fight for 15 s and walk back.
 // 2. All three at once, spread out, for 15 s. Every player must have damage credited in both.
 async function fight() {
   const safeX = await players[0].cdp.evaluate('safeX');
   for (const p of players) {
     const before = await credited();
-    const attacked = await p.cdp.evaluate('window.slayerParty.attacksOnMe()');
+    await awaitAggro(p, safeX + 60);
     await fightAt(p, safeX + 60);
     await walkTo(p, 'back into the safe zone', String(safeX - 80), '15');
     const after = await credited();
     if (!((after[p.name] || 0) > (before[p.name] || 0))) throw Error(`${p.label}: no damage credited in 15 s alone (game says: "${await gameSays(p)}")`);
-    // Aggro: with everyone else in the safe zone, the goblins must come for this player.
-    if (!(await p.cdp.evaluate('window.slayerParty.attacksOnMe()') > attacked)) throw Error(`${p.label}: no goblin attacked them in 15 s alone`);
   }
   const solo = await credited();
   await Promise.all(players.map((p, i) => fightAt(p, safeX + 60 + i * 150)));
