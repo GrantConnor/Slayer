@@ -1,4 +1,4 @@
-import { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from "./protocol";
+import { PARTY_CODE_ALPHABET, PARTY_CODE_LENGTH } from "./party-protocol";
 
 /** Unbiased pick of `length` characters from `alphabet` using rejection sampling. */
 export function randomString(alphabet: string, length: number): string {
@@ -13,6 +13,5 @@ export function randomString(alphabet: string, length: number): string {
   return out;
 }
 
-export const newRoomCode = (): string => randomString(ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH);
+export const newPartyCode = (): string => randomString(PARTY_CODE_ALPHABET, PARTY_CODE_LENGTH);
 export const newPeerId = (): string => randomString("abcdefghijkmnpqrstuvwxyz23456789", 10);
-export const newToken = (): string => randomString("0123456789abcdef", 32);

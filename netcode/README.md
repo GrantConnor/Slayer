@@ -1,58 +1,61 @@
 # netcode
 
-WebRTC netcode for host-authoritative games with 2–8 players (star topology: every guest connects only to the host). Browser ES modules, plain JS with JSDoc types, no build step. In Electron it runs in the **renderer**.
+Party multiplayer for Slayer Hub. Each party is a room on a Cloudflare Worker, and **the room is the server**: every player opens one WebSocket to it, and it routes every message. No player hosts, and nobody connects directly to anyone else.
 
-It must stay game-agnostic. Nothing in this folder may mention a specific game. Game rules and message schemas belong in the game's own glue file.
+| Part | File | Runs in |
+| --- | --- | --- |
+| Transport | `netcode/party-client.js`, `netcode/result.js` | game renderer (browser ES modules, plain JS with JSDoc types, no build step) |
+| Game glue | `multiplayer-client.js`, `trading.js` | game renderer |
+| Room server | `signaling/src/party.ts`, `signaling/src/party-protocol.ts` | Cloudflare Worker `netcode-signaling` (one Durable Object `Party` per party) |
 
-## Use
+The transport knows nothing about game rules. The room checks only what it needs to route safely: roster, leader, destination, encounter owners, raids and trades. Each client still validates every message it receives against the game's own data (`validateMessage` in `multiplayer-client.js`).
+
+## Transport
 
 ```js
-import { hostRoom, joinRoom } from './netcode/index.js';
+import { createParty, connectParty } from './netcode/party-client.js';
 
-// Runs on every incoming game message before your code sees it. Return { ok: true, data } to deliver `data`.
-const validate = (channel, msg) => (isValid(channel, msg) ? { ok: true, data: msg } : { ok: false, error: { code: 'invalid', message: '' } });
+const created = await createParty({ serverUrl, version });             // POST /parties -> 6-character code
+if (!created.ok) return showError(created.error);                       // every call returns { ok, data } | { ok: false, error: { code, message } }
 
-const h = await hostRoom({ signalingUrl, gameId: 'my-game', version: '1.2.3', maxPlayers: 4, validate });
-if (!h.ok) return showError(h.error);          // every call returns { ok, data } | { ok: false, error: { code, message } }
-const session = h.data;                         // session.code is the room code to share
+const r = await connectParty({ serverUrl, code: created.data, version, name, appearance });  // WS /parties/:code/ws
+if (!r.ok) return showError(r.error);                                   // codes: version, full, closed, name, rate, timeout, unreachable
+const sock = r.data;                                                     // sock.you is your player id
 
-const g = await joinRoom({ signalingUrl, gameId: 'my-game', version: '1.2.3', code, validate });
-
-session.send(peerId, 'reliable', msg);         // host → a guest, or guest → host (session.hostId)
-session.broadcast('fast', snapshot);           // host only
-session.on('message', ({ from, channel, msg }) => {});
-session.on('peer-joined', ({ peerId }) => {});
-session.on('peer-left', ({ peerId, reason }) => {});
-session.on('status', ({ state, rttMs, peerId }) => {});
-session.on('closed', ({ reason }) => {});
-await session.route(peerId);                   // 'direct' | 'relay'
-session.close();
+sock.send({ t: 'state', ... });                                          // one JSON message to the room, max 16 KB
+sock.on('message', (msg) => {});
+sock.on('closed', ({ reason }) => {});                                   // 'closed' (you left), 'lost', or the room's error code
+sock.close();
 ```
 
-Options shared by both: `ratePerSecond` (incoming messages per peer, default 60, heartbeats included) and `forceRelay` (send everything through TURN, which hides players' IP addresses from each other).
+The creator joins its own party like everyone else and starts as the leader.
 
-## Channels
+## Room server rules
 
-- **`reliable`**: ordered, guaranteed delivery. Use it for events that must arrive, such as joins and chat. A send fails with `backpressure` once 1 MB is queued.
-- **`fast`**: unordered, no retransmits. Use it for positions and snapshots. While 16 KB is queued, sends return `{ dropped: true }` instead of queueing behind a congested link.
+- Up to 4 players. Every player must run the same game version as the party's creator.
+- The leader picks the destination. If the leader leaves, the others stay and the next player becomes leader.
+- One player per encounter owns the monster simulation. When the owner leaves, the room hands it on to the next player.
+- Rate limit: 60 messages/s per socket, bursts up to 120. An encounter owner sends about 25 (monsters 10 Hz, own position 15 Hz, hits). Messages are JSON, at most 16 KB.
+- A party code nobody joins within 60 s is released.
 
-Messages are JSON and capped at 16 KB once encoded.
+## Changing the server
 
-## Behaviour
-
-- **Heartbeat:** a ping every second on `fast`. `status` events carry `rttMs`. If a peer is silent for 5 s, it is dropped with reason `timeout`.
-- **Trust boundary:** an incoming message is delivered only if it decodes, fits the rate limit and passes `validate`. After 20 failures, the peer is dropped with reason `misbehaving`.
-- **Host signaling drop:** the host reconnects using its resume token for up to 15 s. Peer connections keep running in the meantime. A guest that joins during that window is connected once the host is back.
-- **Guests can't resume.** If a guest's signaling socket closes, its session ends with `signaling-lost`, and the host drops that guest.
-- **Close reasons:** `closed` (you called close), `host-closed`, `host-left` (the host's grace ran out), `signaling-lost`, `timeout`, `disconnected`, `misbehaving`, `negotiation-failed` and `connect-timeout`.
-
-## Test
-
-`test/loopback.html` runs a host and guests in one page. Each player runs in its own iframe. Serve the repo root over HTTP, start `wrangler dev` in `signaling/`, then open:
+Host and party routing lives in `signaling/src/party.ts`. In `signaling/`:
 
 ```
-http://127.0.0.1:8080/netcode/test/loopback.html
-http://127.0.0.1:8080/netcode/test/loopback.html?signal=https://<worker>.workers.dev&relay=1   # adds the forced-TURN test
+npm ci              # once
+npm test            # vitest against a local Worker
+npm run typecheck
+npx wrangler deploy --dry-run
+npx wrangler deploy
 ```
 
-Results appear on the page and in `window.__results`. `window.__done` is set when the run finishes.
+Deploy before releasing a game version that depends on the change. The Worker is shared by every game version, so keep it compatible with the version players are on.
+
+## Test in the game
+
+From the repo root:
+
+- `npm run test:party` starts a local Worker (`wrangler dev`) and 3 game windows with fresh characters. It forms a party, enters a Goblin instance, checks that every player lands hits and gets attacked, then checks the leader handover.
+- `npm run party` opens the windows for hand testing, using copies of your real save.
+- Add `-- --remote` to either one to use the deployed Worker instead of a local one.

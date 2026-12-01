@@ -1,6 +1,6 @@
 /**
  * WebSocket connection to a party room (protocol v2). The room is the server: every player connects
- * to it and it routes all messages, so there is no host, no WebRTC and no TURN relay.
+ * to it and it routes all messages, so no player hosts.
  */
 import { ok, err } from './result.js';
 

@@ -9,15 +9,19 @@ import { createTrading } from './trading.js';
 
 // A development build can point at another server (SLAYER_SIGNALING_URL, see main.js); players always get the deployed one.
 const SIGNALING_URL = window.slayerApp?.signalingUrl || 'https://netcode-signaling.kwuasimoto.workers.dev';
-const GAME_ID = 'slayer-hub';
 const MAX_PLAYERS = 4;
 const SEND_EVERY_MS = 66;        // ~15 Hz while something changes
+const WORLD_EVERY_MS = 100;      // monster snapshots from the encounter owner, 10 Hz
+// Followers glide monsters toward the owner's snapshots instead of jumping to each one.
+const MOB_SMOOTH_MS = 80;        // time constant of the glide
+const MOB_EXTRAPOLATE_MS = 150;  // keep moving at the last known speed for at most this long after a snapshot (one interval plus jitter)
+const MOB_SNAP_PX = 160;         // a jump larger than this (spawn, teleport) is shown at once
+const MOB_MAX_SPEED = 1.5;       // px/ms; a faster apparent speed is a jump, not movement
 const KEEPALIVE_MS = 500;        // 2 Hz when standing still
 const RENDER_DELAY_MS = 100;     // remote players are drawn this far in the past, between two samples
 const APPEARANCE_CHECK_MS = 500;
 const SAMPLE_KEEP_MS = 2000;
 const FALLBACK_WEAPON = 'Bronze dagger';
-const SERVER = 'server';  // the room: every message goes to it
 const PARTY_CODE = /^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{6}$/;
 const RAID_END_TEXT = { cancelled: 'Raid preparation cancelled.', complete: 'Playtest complete — no rewards yet.', failed: 'Raid failed or abandoned.', abandoned: 'Raid abandoned.', died: 'A party member died or abandoned the raid.', disconnected: 'A party member disconnected — raid reset.' };
 
@@ -32,7 +36,7 @@ const ui = {
  * @typedef {Record<string, string | null>} Appearance
  * @typedef {{ at: number, s: number, biome: number, x: number, y: number, dir: 1 | -1, k: string, f: number }} Sample
  * @typedef {{ name: string, leader: boolean, appearance: Appearance, samples: Sample[], lastSeq: number }} Member
- * @typedef {{ code: string, you: string, hostId: string, isHost: false, peers: () => string[], send: (to: string, channel: string, msg: object) => import('./netcode/result.js').Result<null>, close: () => void }} Session
+ * @typedef {{ code: string, you: string, send: (msg: object) => import('./netcode/result.js').Result<null>, close: () => void }} Session
  */
 
 /** @type {Session | null} */
@@ -41,7 +45,7 @@ let busy = false;
 const isLeader = () => !!session && members.get(session.you)?.leader === true;
 /** @type {Map<string, Member>} */
 const members = new Map();
-const trading=createTrading({getSession:()=>session,members,sendTo});
+const trading=createTrading({getSession:()=>session,members,send});
 let sent = { key: '', at: 0, seq: 0 };
 let appearanceCheckedAt = 0;
 let appearanceKey = '';
@@ -92,44 +96,42 @@ function isState(m) {
     && (s.dir === 1 || s.dir === -1) && typeof s.k === 'string' && PLAYER_ANIMS.has(s.k) && int(s.f, 0, art[s.k].length - 1);
 }
 
-/** @param {'host' | 'guest'} role @returns {import('./netcode/peer.js').Validate} */
-function validatorFor(role) {
-  return (channel, m) => {
-    if (!isObj(m) || typeof (/** @type {any} */ (m).t) !== 'string') return bad('not a message');
-    const msg = /** @type {Record<string, any>} */ (m);
-    if (channel === 'fast') {
-      if (msg.t !== 'state' || !isState(msg)) return bad('bad state');
-      if (role === 'guest' && !isId(msg.id)) return bad('state without id');
-      const { t, s, biome, x, y, dir, k, f, health, maximum,shield,defence,title,titlePosition,pet,petX } = msg;
-      return { ok: true, data: role === 'guest' ? { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,shield,defence,title,titlePosition,pet,petX } : { t, s, biome, x, y, dir, k, f,health,maximum,shield,defence,title,titlePosition,pet,petX } };
+/** Checks a message from the party room against the game's own data. @param {unknown} m @returns {import('./netcode/result.js').Result<unknown>} */
+function validateMessage(m) {
+  if (!isObj(m) || typeof (/** @type {any} */ (m).t) !== 'string') return bad('not a message');
+  const msg = /** @type {Record<string, any>} */ (m);
+  if (msg.t === 'state') {
+    if (!isState(msg)) return bad('bad state');
+    if (!isId(msg.id)) return bad('state without id');
+    const { t, s, biome, x, y, dir, k, f, health, maximum,shield,defence,title,titlePosition,pet,petX } = msg;
+    return { ok: true, data: { t, id: msg.id, s, biome, x, y, dir, k, f,health,maximum,shield,defence,title,titlePosition,pet,petX } };
+  }
+  if(msg.t==='trade')return trading.validate(msg)?{ok:true,data:msg}:bad('bad trade');
+  if(msg.t==='damage-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&['red','purple','normal','bloodShield'].includes(msg.tint)&&isId(msg.from)?{ok:true,data:msg}:bad('bad damage splat');
+  if(msg.t==='heal-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&isId(msg.from)?{ok:true,data:msg}:bad('bad healing splat');
+  if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
+  if (msg.t==='arena-lock') return validArena(msg.key)&&typeof msg.locked==='boolean'?{ok:true,data:{t:msg.t,key:msg.key,locked:msg.locked}}:bad('bad lock');
+  if (msg.t==='arena-transfer') return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.owner)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&Array.isArray(msg.credit)&&msg.credit.length<=24&&msg.credit.every(c=>isNpcId(c.id)&&Array.isArray(c.ids)&&c.ids.length<=MAX_PLAYERS&&c.ids.every(isId))?{ok:true,data:msg}:bad('bad transfer');
+  if (msg.t==='arena-splats') return validArena(msg.key)&&isId(msg.epoch)&&Array.isArray(msg.hits)&&msg.hits.length<=24&&msg.hits.every(validSplat)?{ok:true,data:msg}:bad('bad splats');
+  if (msg.t === 'arena-destination') return validArena(msg.key)&&(msg.reason===undefined||Object.hasOwn(RAID_END_TEXT,msg.reason))?{ok:true,data:{t:msg.t,key:msg.key,raidJoin:msg.raidJoin===true,raidPrepare:msg.raidPrepare===true,reason:msg.reason}}:bad('bad destination');
+  if (msg.t === 'arena-raid') return validArena(msg.key)&&Array.isArray(msg.party)&&msg.party.length<=MAX_PLAYERS&&msg.party.every(isId)&&Array.isArray(msg.present)&&msg.present.length<=MAX_PLAYERS&&msg.present.every(isId)?{ok:true,data:{t:msg.t,key:msg.key,party:msg.party,present:msg.present}}:bad('bad raid');
+  if (msg.t === 'arena-owner') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
+  if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&(!raidKey(msg.key)||(int(msg.raidWave,1,3)&&typeof msg.raidCleared==='boolean'&&typeof msg.raidReady==='boolean'&&num(msg.raidDelay,0,5)&&typeof msg.raidFirst==='boolean'&&typeof msg.raidStarted==='boolean'&&Array.isArray(msg.raidPresent)&&msg.raidPresent.length<=MAX_PLAYERS&&msg.raidPresent.every(isId)))?{ok:true,data:msg}:bad('bad world');
+  if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&num(msg.defence,0,1000000)&&validHitDebuffs(msg.debuffs)&&isId(msg.from)?{ok:true,data:msg}:bad('bad hit');
+  if(msg.t==='arena-unique')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&isNpcId(msg.enemy)&&typeof msg.boss==='string'&&!!bossMeta[msg.boss]&&typeof msg.item==='string'&&msg.item.length<=100&&isUniqueLoot(msg.item,msg.boss)&&(Object.hasOwn(equipmentCatalog,msg.item)||Object.hasOwn(slayerGear,msg.item))&&int(msg.count,1,100)&&isId(msg.from)?{ok:true,data:msg}:bad('bad unique drop');
+  if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
+  if (msg.t === 'roster') {
+    if (!Array.isArray(msg.members) || msg.members.length < 1 || msg.members.length > MAX_PLAYERS) return bad('bad roster');
+    const list = [];
+    for (const r of msg.members) {
+      if (!isObj(r) || !isId(r.id) || typeof r.leader !== 'boolean') return bad('bad roster entry');
+      const name = cleanName(r.name), appearance = cleanAppearance(r.appearance);
+      if (!name || !appearance) return bad('bad roster entry');
+      list.push({ id: r.id, name, leader: r.leader, appearance });
     }
-    if(msg.t==='trade')return trading.validate(msg,role)?{ok:true,data:msg}:bad('bad trade');
-    if(msg.t==='damage-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&['red','purple','normal','bloodShield'].includes(msg.tint)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad damage splat');
-    if(msg.t==='heal-splat')return int(msg.biome,0,99)&&num(msg.x,0,WORLD_WIDTH)&&num(msg.y,-2000,2000)&&int(msg.amount,1,10000000)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad healing splat');
-    if(msg.t==='arena-impact'||msg.t==='arena-special-end')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&validEnemy(msg.enemy)&&(msg.t!=='arena-impact'||typeof msg.smashing==='boolean'&&typeof msg.guthanSpecial==='boolean')?{ok:true,data:msg}:bad('bad impact');
-    if (msg.t==='arena-lock'&&role==='guest') return validArena(msg.key)&&typeof msg.locked==='boolean'?{ok:true,data:{t:msg.t,key:msg.key,locked:msg.locked}}:bad('bad lock');
-    if (msg.t==='arena-transfer'&&role==='guest') return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.owner)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&Array.isArray(msg.credit)&&msg.credit.length<=24&&msg.credit.every(c=>isNpcId(c.id)&&Array.isArray(c.ids)&&c.ids.length<=MAX_PLAYERS&&c.ids.every(isId))?{ok:true,data:msg}:bad('bad transfer');
-    if (msg.t==='arena-splats') return validArena(msg.key)&&isId(msg.epoch)&&Array.isArray(msg.hits)&&msg.hits.length<=24&&msg.hits.every(validSplat)?{ok:true,data:msg}:bad('bad splats');
-    if (msg.t === 'arena-destination' && role==='guest') return validArena(msg.key)&&(msg.reason===undefined||Object.hasOwn(RAID_END_TEXT,msg.reason))?{ok:true,data:{t:msg.t,key:msg.key,raidJoin:msg.raidJoin===true,raidPrepare:msg.raidPrepare===true,reason:msg.reason}}:bad('bad destination');
-    if (msg.t === 'arena-raid' && role==='guest') return validArena(msg.key)&&Array.isArray(msg.party)&&msg.party.length<=MAX_PLAYERS&&msg.party.every(isId)&&Array.isArray(msg.present)&&msg.present.length<=MAX_PLAYERS&&msg.present.every(isId)?{ok:true,data:{t:msg.t,key:msg.key,party:msg.party,present:msg.present}}:bad('bad raid');
-    if (msg.t === 'arena-owner' && role==='guest') return validArena(msg.key)&&isId(msg.owner)&&isId(msg.epoch)?{ok:true,data:msg}:bad('bad owner');
-    if (msg.t === 'arena-world') return validArena(msg.key)&&isId(msg.epoch)&&int(msg.seq,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(msg.enemies)&&msg.enemies.length<=24&&msg.enemies.every(validEnemy)&&(!raidKey(msg.key)||(int(msg.raidWave,1,3)&&typeof msg.raidCleared==='boolean'&&typeof msg.raidReady==='boolean'&&num(msg.raidDelay,0,5)&&typeof msg.raidFirst==='boolean'&&typeof msg.raidStarted==='boolean'&&Array.isArray(msg.raidPresent)&&msg.raidPresent.length<=MAX_PLAYERS&&msg.raidPresent.every(isId)))?{ok:true,data:msg}:bad('bad world');
-    if (msg.t === 'arena-hit') return validArena(msg.key)&&isId(msg.epoch)&&isNpcId(msg.enemy)&&int(msg.damage,1,1000000)&&num(msg.defence,0,1000000)&&validHitDebuffs(msg.debuffs)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad hit');
-    if(msg.t==='arena-unique')return validArena(msg.key)&&isId(msg.epoch)&&isId(msg.id)&&isNpcId(msg.enemy)&&typeof msg.boss==='string'&&!!bossMeta[msg.boss]&&typeof msg.item==='string'&&msg.item.length<=100&&isUniqueLoot(msg.item,msg.boss)&&(Object.hasOwn(equipmentCatalog,msg.item)||Object.hasOwn(slayerGear,msg.item))&&int(msg.count,1,100)&&(role==='host'||isId(msg.from))?{ok:true,data:msg}:bad('bad unique drop');
-    if (msg.t === 'arena-kill') return validArena(msg.key)&&isId(msg.epoch)&&validEnemy(msg.enemy)&&Array.isArray(msg.eligible)&&msg.eligible.length<=MAX_PLAYERS&&msg.eligible.every(isId)?{ok:true,data:msg}:bad('bad kill');
-    if (role === 'guest' && msg.t === 'roster') {
-      if (!Array.isArray(msg.members) || msg.members.length < 1 || msg.members.length > MAX_PLAYERS) return bad('bad roster');
-      const list = [];
-      for (const r of msg.members) {
-        if (!isObj(r) || !isId(r.id) || typeof r.leader !== 'boolean') return bad('bad roster entry');
-        const name = cleanName(r.name), appearance = cleanAppearance(r.appearance);
-        if (!name || !appearance) return bad('bad roster entry');
-        list.push({ id: r.id, name, leader: r.leader, appearance });
-      }
-      return { ok: true, data: { t: 'roster', members: list } };
-    }
-    return bad('unknown message ' + String(msg.t).slice(0, 20));
-  };
+    return { ok: true, data: { t: 'roster', members: list } };
+  }
+  return bad('unknown message ' + String(msg.t).slice(0, 20));
 }
 
 // ---------- session lifecycle ----------
@@ -183,7 +185,7 @@ async function connect(code, name, creator) {
  */
 function start(sock, code, name, creator) {
   /** @type {Session} */
-  const s = { code, you: sock.you, hostId: SERVER, isHost: false, peers: () => [SERVER], send: (_to, _channel, msg) => sock.send(msg), close: sock.close };
+  const s = { code, you: sock.you, send: (msg) => sock.send(msg), close: sock.close };
   session = s;
   resetArena();
   if(!creator&&currentBiome!==0)returnGuestToHub();
@@ -193,10 +195,9 @@ function start(sock, code, name, creator) {
   sent = { key: '', at: 0, seq: 0 };
   appearanceKey = JSON.stringify(localAppearance());
   reportedSendErrors.clear();
-  const validate = validatorFor('guest');
   sock.on('message', (raw) => {
     if (session !== s) return;
-    const v = validate(/** @type {any} */ (raw)?.t === 'state' ? 'fast' : 'reliable', raw);
+    const v = validateMessage(raw);
     if (!v.ok) return console.error('[party] dropped invalid message:', v.error.message);
     onGuestMessage(/** @type {any} */ (v.data));
   });
@@ -244,16 +245,16 @@ function onGuestMessage(msg) {
   }
 }
 
-/** @param {string} peerId @param {'reliable' | 'fast'} channel @param {object} msg */
-function sendTo(peerId, channel, msg) {
+/** Sends one message to the party room. @param {object} msg */
+function send(msg) {
   if (!session) return;
-  const r = session.send(peerId, channel, msg);
+  const r = session.send(msg);
   if (!r.ok) reportSendError(r.error);
 }
 
 /** @param {{ code: string, message: string }} e */
 function reportSendError(e) {
-  if (e.code === 'unknown-peer' || e.code === 'session-closed') return; // a peer left between the check and the send
+  if (e.code === 'session-closed') return; // the party closed between the check and the send
   if (reportedSendErrors.has(e.code)) return;
   reportedSendErrors.add(e.code);
   setStatus('Network send failed: ' + e.message);
@@ -282,7 +283,7 @@ function sendState(k, f, now) {
   state.s = ++sent.seq;
   sent.key = key;
   sent.at = now;
-  sendTo(s.hostId, 'fast', state);
+  send(state);
 }
 
 /** @param {number} now */
@@ -295,7 +296,7 @@ function syncAppearance(now) {
   appearanceKey = key;
   const me = members.get(s.you);
   if (me) me.appearance = appearance;
-  sendTo(s.hostId, 'reliable', { t: 'appearance', appearance });
+  send({ t: 'appearance', appearance });
 }
 
 /** @param {number} now */
@@ -380,9 +381,9 @@ window.slayerParty = {
   raidTransition(){if(isLeader())arenaFrame(performance.now());},
   raidAbort(){if(session&&isRaidArea())requestRaidAbort();},
   raidFinish(){if(isLeader())endRaid('complete');},
-  shareShieldAbsorb(amount){if(!session||!currentBiome||amount<=0)return;const msg={t:'damage-splat',biome:currentBiome,x:Math.max(0,Math.min(WORLD_WIDTH,x-22)),y:floor-155-y,amount:Math.round(amount),tint:'bloodShield'};sendTo(session.hostId,'reliable',msg);},
-  shareDamage(amount,source){if(!session||amount<=0||!currentBiome)return;const msg={t:'damage-splat',biome:currentBiome,x:Math.max(0,Math.min(WORLD_WIDTH,x+(lastShieldAbsorbed?22:0))),y:floor-155-y,amount:Math.round(amount),tint:/smoke|zamorak/i.test(source)?'purple':/bleed/i.test(source)?'red':'normal'};if(msg.amount<1)return;sendTo(session.hostId,'reliable',msg);},
-  shareHeal(amount){if(!session||amount<=0)return;const msg={t:'heal-splat',biome:currentBiome,x,y:floor-155-y,amount:Math.round(amount)};sendTo(session.hostId,'reliable',msg);},
+  shareShieldAbsorb(amount){if(!session||!currentBiome||amount<=0)return;const msg={t:'damage-splat',biome:currentBiome,x:Math.max(0,Math.min(WORLD_WIDTH,x-22)),y:floor-155-y,amount:Math.round(amount),tint:'bloodShield'};send(msg);},
+  shareDamage(amount,source){if(!session||amount<=0||!currentBiome)return;const msg={t:'damage-splat',biome:currentBiome,x:Math.max(0,Math.min(WORLD_WIDTH,x+(lastShieldAbsorbed?22:0))),y:floor-155-y,amount:Math.round(amount),tint:/smoke|zamorak/i.test(source)?'purple':/bleed/i.test(source)?'red':'normal'};if(msg.amount<1)return;send(msg);},
+  shareHeal(amount){if(!session||amount<=0)return;const msg={t:'heal-splat',biome:currentBiome,x,y:floor-155-y,amount:Math.round(amount)};send(msg);},
   isSharedFight(){return !!session&&!!currentArena();},
   trackBossDamage(e,amount){if(!session||!currentArena())return false;if(owns()&&!predicting){identify(e);creditBossDamage(e,session.you,amount);}return true;},
   bossDamage(e){return session&&currentArena()?e.mpDamage?.[session.you]||0:undefined;},
@@ -408,6 +409,7 @@ window.slayerParty = {
     if (!session) return;
     const now = performance.now();
     trading.tick();
+    smoothMobs(now);
     arenaFrame(now);
     sendState(k, f, now);
     syncAppearance(now);
@@ -459,7 +461,7 @@ function resetArena(){
   participants.clear();arenaCredit.clear();rewarded.clear();hitTimes.clear();seenImpacts.clear();hazardContacts.clear();localPrisons.clear();
   raidPartyIds.clear();raidPresentIds=[];raidPreparing=false;raidLobby.hidden=true;window.slayerRaidLobbyOpen=false;raidLobbySignature='';arenaKey=owner=epoch=hostDestination='';seq=received=lastWorld=idCounter=0;ready=false;shadow=[];shadowVersion=-1;joiningHostPortal=false;deathLocked=false;
 }
-function sendArena(msg){if(!session)return;sendTo(session.hostId,'reliable',msg);}
+function sendArena(msg){if(!session)return;send(msg);}
 function raidPartyReady(){if(!session||!isRaidArea())return true;if(!ready||arenaKey!==currentArena()||!raidState||raidState.failed)return false;return raidPartyIds.size>0&&[...raidPartyIds].every(id=>raidPresentIds.includes(id));}
 /** Ends the raid for the whole party (leader, or a raid member for 'failed'); the room tells everyone why. */
 function endRaid(reason){if(session)sendArena({t:'arena-abort',reason});}
@@ -527,8 +529,8 @@ function receiveArena(msg){
     for(const wire of msg.enemies){
       if(!wire.mpId.startsWith('npc:'+epoch+':'))continue;
       const data=rebase(copy(wire),clock),e=old.get(data.mpId);observeFarmingDamage(data);
-      if(e){for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);fresh.push(e);}
-      else fresh.push(data);
+      if(e){const shown=e.x;for(const k of Object.keys(e))if(k!=='ach'&&k!=='pbInvalid'&&!Object.hasOwn(data,k))delete e[k];Object.assign(e,data);trackMob(e,shown);fresh.push(e);}
+      else{trackMob(data);fresh.push(data);}
     }
     enemies=fresh;enemy=nearestEnemy();if(isRaidArea()&&raidState){raidState.wave=msg.raidWave;raidState.cleared=msg.raidCleared;raidState.partyReady=msg.raidReady;raidState.firstPending=msg.raidFirst;raidState.lobbyStarted=msg.raidStarted;raidState.presentIds=msg.raidPresent;if(msg.raidStarted)raidPreparing=false;raidState.waveAt=msg.raidDelay>0?clock+msg.raidDelay:currentBiome===10&&msg.raidCleared?(raidState.waveAt??clock):null;renderRaidLobby();}
   }else if(msg.t==='arena-hit'&&owns()){
@@ -619,9 +621,27 @@ function arenaFrame(now){
   }
   renderRaidLobby();publishWorld(now);
 }
+/** Last snapshot per follower-side monster: position, speed (px/ms) and arrival time. @type {WeakMap<object,{x:number,v:number,at:number}>} */
+const mobNet=new WeakMap();let lastSmooth=0;
+/** Records the owner's new x for e and puts e back where it was drawn, so smoothMobs can glide it. @param {any} e @param {number} [shown] */
+function trackMob(e,shown){
+  const now=performance.now(),x=e.x,p=mobNet.get(e);
+  if(!Number.isFinite(x))return;
+  if(!p||shown===undefined||!Number.isFinite(shown)||Math.abs(x-shown)>MOB_SNAP_PX){mobNet.set(e,{x,v:0,at:now});return;}
+  const dt=now-p.at,v=dt>=40?(x-p.x)/dt:p.v;  // snapshots that arrive bunched together keep the previous speed
+  mobNet.set(e,{x,v:Math.abs(v)<=MOB_MAX_SPEED?v:0,at:now});
+  e.x=shown;
+}
+/** Followers only: moves each monster toward its last snapshot, carried forward at its last speed. @param {number} now */
+function smoothMobs(now){
+  const dt=Math.min(100,Math.max(0,now-(lastSmooth||now)));lastSmooth=now;
+  if(!follows()||!ready||arenaKey!==currentArena())return;
+  const k=1-Math.exp(-dt/MOB_SMOOTH_MS);
+  for(const e of enemies){const p=mobNet.get(e);if(!p)continue;const target=Math.max(0,Math.min(WORLD_WIDTH,p.x+p.v*Math.min(now-p.at,MOB_EXTRAPOLATE_MS)));e.x+=(target-e.x)*k;}
+}
 function publishWorld(now,force=false){
   const key=currentArena();
-  if(!owns()||!key||(!force&&now-lastWorld<100))return;
+  if(!owns()||!key||(!force&&now-lastWorld<WORLD_EVERY_MS))return;
   lastWorld=now;
   const world=enemies.slice(0,24).map(e=>{identify(e);return {...rebase(copy(e),-clock),mpCredit:[...(participants.get(e.mpId)||[])]};});
   const msg={t:'arena-world',key,epoch,seq:++seq,enemies:world};if(isRaidArea()&&raidState)Object.assign(msg,{raidWave:raidState.wave,raidCleared:raidState.cleared,raidReady:raidPartyReady(),raidFirst:!!raidState.firstPending,raidStarted:!!raidState.lobbyStarted,raidPresent:raidPresentIds.slice(0,MAX_PLAYERS),raidDelay:raidState.waveAt===null?0:Math.min(5,Math.max(0,raidState.waveAt-clock))});
@@ -777,7 +797,6 @@ function describeError(e) {
     }
     case 'full': return `That party is full (${MAX_PLAYERS} players).`;
     case 'closed': return 'No open party with that code.';
-    case 'game': return 'That code is not a Slayer Hub party.';
     case 'name': return 'Set a player name of 1 to 20 characters first.';
     case 'rate': case 'rejected': case 'bad-message': return 'The party server refused: ' + e.message;
     case 'unreachable': return "Can't reach the party server. Check your internet connection.";

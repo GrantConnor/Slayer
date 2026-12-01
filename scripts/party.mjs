@@ -10,7 +10,13 @@
 //                                  Uses fresh characters: a copied end-game save kills goblins
 //                                  before they can swing, so aggro could not be checked.
 //
+//   npm run party -- --nex         2 players with god mode in a Nex instance, entered through the
+//                                  portal. Nex is kept in her Smoke phase, so her dash comes round
+//                                  every few attacks: watch P2's window to judge how smoothly a
+//                                  follower draws a fast-moving monster. Windows stay open.
+//
 // Options: --players N (2-4; default 2, test:party uses 3)
+//          --nex      the Nex dash scenario above (not with --check)
 //          --remote   use the deployed signaling Worker instead of a local `wrangler dev`
 //          --fresh    new characters instead of copies of your real save
 //
@@ -35,7 +41,12 @@ const {values: opts} = parseArgs({options: {
   remote: {type: 'boolean', default: false},
   fresh: {type: 'boolean', default: false},
   check: {type: 'boolean', default: false},
+  nex: {type: 'boolean', default: false},
 }});
+if (opts.nex && opts.check) {
+  console.error('--nex is for watching, not a pass/fail check; run it without --check.');
+  process.exit(2);
+}
 const count = Number(opts.players);
 if (!Number.isInteger(count) || count < 2 || count > 4) {
   console.error('--players must be 2, 3 or 4 (the party cap is 4).');
@@ -65,11 +76,8 @@ async function startSignaling() {
   const wrangler = path.join(root, 'signaling', 'node_modules', 'wrangler', 'bin', 'wrangler.js');
   if (!fs.existsSync(wrangler)) throw Error('signaling/ is not installed. Run `npm ci --prefix signaling` once, then try again.');
   const port = await freePort();
-  // No TURN secrets in the environment: the local server hands out STUN only, which a same-PC link never needs.
-  const env = {...process.env};
-  delete env.TURN_USERNAME; delete env.TURN_CREDENTIAL;
   const child = spawn(process.execPath, [wrangler, 'dev', '--port', String(port), '--ip', '127.0.0.1', '--log-level', 'warn'], {
-    cwd: path.join(root, 'signaling'), env, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: path.join(root, 'signaling'), stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
   child.stdout.on('data', d => { output += d; });
@@ -87,8 +95,8 @@ async function startSignaling() {
   const url = `http://127.0.0.1:${port}`;
   const end = Date.now() + 60_000;
   while (Date.now() < end && !exited) {
-    // Any HTTP answer means the Worker is up (a GET on /rooms is refused with 404 or 405).
-    if (await fetch(url + '/rooms').then(() => true, () => false)) return {url, stop};
+    // Any HTTP answer means the Worker is up (a GET on /parties is refused with 405).
+    if (await fetch(url + '/parties').then(() => true, () => false)) return {url, stop};
     await sleep(250);
   }
   stop();
@@ -285,36 +293,68 @@ async function checkPositions() {
 // turns the room into an instance. The guests walk to the portal and press E to join it.
 // Then the players fight the goblins (see fight()).
 const INSTANCE = {biome: 1, target: 'Goblin'}; // level 1: any character can enter
-const inInstance = `currentBiome === ${INSTANCE.biome} && huntTarget === ${JSON.stringify(INSTANCE.target)}`;
 
 async function enterPortal(p) {
   await walkTo(p, 'the Nexus portal', 'HUB_PORTAL_X', '40');
   await press(p, 'KeyE');
 }
 
-async function checkInstance() {
+// The host picks `inst` in the portal menu; every guest presses E at the portal to join it.
+async function enterInstance(inst) {
   const [host, ...guests] = players;
+  const inside = `currentBiome === ${inst.biome} && huntTarget === ${JSON.stringify(inst.target)}`;
   await enterPortal(host);
   await waitFor(host, 'E at the portal did not open the portal menu', '!portalWindow.hidden');
-  await clickElement(host, `portalGrid.children[${INSTANCE.biome - 1}]`, 'biome tile');
+  await clickElement(host, `portalGrid.children[${inst.biome - 1}]`, 'biome tile');
   await waitFor(host, 'the biome tile did not open its hunt list', '!portalConfirm.hidden');
-  const tile = `[...document.querySelectorAll('#portalHunt .monsterTile')].find(b => b.querySelector('strong')?.textContent === ${JSON.stringify(INSTANCE.target)})`;
+  const tile = `[...document.querySelectorAll('#portalHunt .monsterTile')].find(b => b.querySelector('strong')?.textContent === ${JSON.stringify(inst.target)})`;
   // The destination's artwork loads on demand; until then the menu says so and the player clicks again.
   const end = Date.now() + STEP_TIMEOUT_MS;
-  while (!(await host.cdp.evaluate(inInstance))) {
-    if (Date.now() > end) throw Error(`${host.label}: picking ${INSTANCE.target} in the portal did not start the hunt (game says: "${await gameSays(host)}")`);
-    if (await host.cdp.evaluate('!portalWindow.hidden')) await clickElement(host, tile, `${INSTANCE.target} tile`);
+  while (!(await host.cdp.evaluate(inside))) {
+    if (Date.now() > end) throw Error(`${host.label}: picking ${inst.target} in the portal did not start the hunt (game says: "${await gameSays(host)}")`);
+    if (await host.cdp.evaluate('!portalWindow.hidden')) await clickElement(host, tile, `${inst.target} tile`);
     await sleep(300);
   }
   await Promise.all(guests.map(async g => {
     const end = Date.now() + STEP_TIMEOUT_MS;
-    while (!(await g.cdp.evaluate(inInstance))) {
+    while (!(await g.cdp.evaluate(inside))) {
       if (Date.now() > end) throw Error(`${g.label}: E at the portal did not join the host's instance (game says: "${await gameSays(g)}")`);
       await enterPortal(g); // says "Waiting for the party host…" until the host's destination arrives
       await sleep(400);
     }
   }));
+}
+
+async function checkInstance() {
+  await enterInstance(INSTANCE);
   return fight();
+}
+
+// ---------- Nex dash scenario (--nex) ----------
+
+const NEX = {biome: 6, target: 'Nex'};
+// Test cheats, per window: god mode for the player, and Nex can't take damage. Her hp always reads
+// as her max and ignores writes, so no hit (local, or a party member's applied by the owner) can
+// lower it: she never leaves phase 0 (Smoke) and keeps doing the dash.
+const NEX_CHEATS = `(() => {
+  clearInterval(window.__nexTest);
+  window.__nexTest = setInterval(() => {
+    if (hp > 0) hp = maxHP();
+    for (const e of enemies) {
+      if (!isNex(e) || Object.getOwnPropertyDescriptor(e, 'hp')?.get) continue;
+      Object.defineProperty(e, 'hp', {get() { return this.max; }, set() {}, enumerable: true, configurable: true});
+    }
+  }, 100);
+})()`;
+
+async function nexScenario() {
+  await Promise.all(players.map(p => p.cdp.evaluate(NEX_CHEATS)));
+  await enterInstance(NEX);
+  await Promise.all(players.map(p => walkTo(p, 'Nex', '(enemies.find(isNex)?.x ?? null)', '220')));
+  const owner = [];
+  for (const p of players) if ((await p.cdp.evaluate('window.slayerParty.diagnostics().owner')) === 'local') owner.push(p.label);
+  console.log(`Nex fight running. ${owner.join(', ') || 'Nobody'} runs Nex; the other window draws her from the owner's snapshots.`);
+  console.log('Watch for "There is... NO ESCAPE!": Nex flashes for 2 s, then dashes across the arena.');
 }
 
 // Goblins notice a player who steps into their aggro zone and walk up to them; clicking a goblin
@@ -423,6 +463,7 @@ async function reloadAll() {
   await Promise.all(players.map(boot));
   const {code, ms} = await formParty();
   console.log(`Party re-formed: code ${code}, ${(ms / 1000).toFixed(1)} s.`);
+  if (opts.nex) await nexScenario();
 }
 
 function listenForKeys() {
@@ -457,6 +498,7 @@ try {
     await checkLeaderLeaves();
   } else {
     console.log(`Party ready: code ${code}, ${count} players, formed in ${(ms / 1000).toFixed(1)} s (${((Date.now() - started) / 1000).toFixed(1)} s from start).`);
+    if (opts.nex) await nexScenario();
     console.log(process.stdin.isTTY ? 'Keys: r = reload all windows and re-form the party, q = quit.' : 'Stop with Ctrl+C.');
     listenForKeys();
   }

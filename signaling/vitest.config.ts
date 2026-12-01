@@ -5,7 +5,6 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
-      miniflare: { bindings: { TURN_USERNAME: "test-user", TURN_CREDENTIAL: "test-pass" } },
     }),
   ],
 });
