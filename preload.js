@@ -5,6 +5,6 @@ contextBridge.exposeInMainWorld('slayerUpdates',{check:()=>ipcRenderer.send('upd
 
 contextBridge.exposeInMainWorld('slayerSessionLog',{append:message=>ipcRenderer.send('session-log-append',message)});
 
-contextBridge.exposeInMainWorld('slayerApp',{version:ipcRenderer.sendSync('app-version')});
+contextBridge.exposeInMainWorld('slayerApp',{version:ipcRenderer.sendSync('app-version'),signalingUrl:ipcRenderer.sendSync('signaling-url')||null});
 
 contextBridge.exposeInMainWorld('slayerDamageLog',{append:event=>ipcRenderer.send('damage-log-append',event)});

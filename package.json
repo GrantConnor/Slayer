@@ -1,6 +1,6 @@
 {
   "name": "slayer-hub",
-  "version": "1.12.48",
+  "version": "1.12.49",
   "main": "main.js",
   "private": true,
   "scripts": {
@@ -8,7 +8,9 @@
     "test:launch": "node scripts/launch-test.mjs",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "perf": "node scripts/perf.mjs",
-    "perf:walk": "node scripts/startup-walk.mjs"
+    "perf:walk": "node scripts/startup-walk.mjs",
+    "party": "node scripts/party.mjs",
+    "test:party": "node scripts/party.mjs --check --players 3 --fresh"
   },
   "devDependencies": {
     "electron": "39.2.7",
@@ -37,6 +39,7 @@
       "netcode/peer.js",
       "netcode/limits.js",
       "netcode/result.js",
+      "netcode/party-client.js",
       "Splash.html",
       "Loading.gif",
       "assets/**/*",
