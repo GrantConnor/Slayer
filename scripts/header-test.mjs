@@ -100,6 +100,7 @@ async function run() {
   await key('KeyI', 'i', 73);
   check(!(await js('inv.hidden')), 'I opens inventory');
   await key('Escape', 'Escape', 27);
+  check(await js('document.activeElement === c') && await js('getComputedStyle(c).outlineStyle') === 'none', 'focused game canvas shows no selection outline');
 
   // Party controls live in a popover off the bar.
   check(!(await shown('#partyHost')), 'party controls hidden until the Party button is clicked');
