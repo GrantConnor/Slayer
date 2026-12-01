@@ -38,6 +38,8 @@ async function run() {
   check(bar && canvas && Math.abs(canvas.y - bar.b) <= 3, `bar bottom ${bar?.b} not on game top ${canvas?.y}`);
   check(bar && bar.h <= 64, `bar too tall at full width: ${bar?.h}px`);
   check(!(await js(`!!document.querySelector('main > h2')`)), 'old title heading still present');
+  const gaps = await js(`(() => { const b = document.getElementById('hotkeyLegend').getBoundingClientRect(), s = document.getElementById('slayerStage').getBoundingClientRect(); return [b.top, innerHeight - s.bottom]; })()`);
+  check(Math.abs(gaps[0] - gaps[1]) <= 2, `game not vertically centred: ${Math.round(gaps[0])}px above, ${Math.round(gaps[1])}px below`);
 
   // Version chip and update states.
   check(/^Alpha \d+\.\d+\.\d+$/.test(await js(`document.getElementById('gameVersionHeading').textContent`)), 'version label');
@@ -58,12 +60,13 @@ async function run() {
   check(await js('inv.hidden'), 'Esc closes inventory');
   await click('[data-hud=log]');
   check(!(await js('logPanel.hidden')), 'Collection Log button opens the log');
-  await click('[data-hud=log]');
-  check(await js('logPanel.hidden'), 'Collection Log button closes the log');
+  // Open windows sit over the bar (as they did over the old controls panel), so close them with their hotkeys.
+  await key('KeyC', 'c', 67);
+  check(await js('logPanel.hidden'), 'C closes the log');
   await click('[data-hud=achievements]');
   check(!(await js('achPanel.hidden')) && await js('achPanelMode') === 'achievements', 'Achievements button opens achievements');
-  await click('[data-hud=achievements]');
-  check(await js('achPanel.hidden'), 'Achievements button closes achievements');
+  await key('KeyK', 'k', 75);
+  check(await js('achPanel.hidden'), 'K closes achievements');
   await click('#hotkeyLegend .hudTime');
   check(!(await js('achPanel.hidden')) && await js('achPanelMode') === 'time', 'timer opens Total Time Played');
   await js('achClose()');
