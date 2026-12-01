@@ -333,15 +333,17 @@ async function checkInstance() {
 // ---------- Nex dash scenario (--nex) ----------
 
 const NEX = {biome: 6, target: 'Nex'};
-// Test cheats, per window: god mode for the player. The encounter owner also tops Nex up while she
-// is between specials, so she never leaves phase 0 (Smoke) and keeps doing the dash.
+// Test cheats, per window: god mode for the player, and Nex can't take damage. Her hp always reads
+// as her max and ignores writes, so no hit (local, or a party member's applied by the owner) can
+// lower it: she never leaves phase 0 (Smoke) and keeps doing the dash.
 const NEX_CHEATS = `(() => {
   clearInterval(window.__nexTest);
   window.__nexTest = setInterval(() => {
     if (hp > 0) hp = maxHP();
-    if (window.slayerParty?.diagnostics?.().owner !== 'local') return;
-    const nex = enemies.find(isNex);
-    if (nex && nex.hp > 0 && !nex.nexSpecial && nex.hp < nex.max * 0.8) nex.hp = nex.max;
+    for (const e of enemies) {
+      if (!isNex(e) || Object.getOwnPropertyDescriptor(e, 'hp')?.get) continue;
+      Object.defineProperty(e, 'hp', {get() { return this.max; }, set() {}, enumerable: true, configurable: true});
+    }
   }, 100);
 })()`;
 
